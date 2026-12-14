@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+title: "repseq: A Python framework for bulk immune repertoire analysis"
+type: software
+authors:
+  - family-names: "Myshkin"
+    given-names: "Mikhail"
+repository-code: "https://github.com/mmjmike/repseq"
+license: "BSD-3-Clause"
+version: "0.1.4"
