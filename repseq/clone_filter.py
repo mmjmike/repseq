@@ -135,6 +135,15 @@ class Filter:
         if self.convert:
             clonoset = self._convert_clonoset(clonoset, colnames)
             colnames = get_column_names_from_clonoset(clonoset)
+        else:
+            if colnames["count_column"] is None:
+                colnames["count_column"] = colnames["umi_column"]
+                if colnames["fraction_column"] is None:
+                    colnames["fraction_column"] = colnames["umi_fraction_column"]
+            if colnames["fraction_column"] is None and colnames["count_column"] is not None:
+                counts = clonoset[colnames["count_column"]]
+                clonoset["freq"] = counts / counts.sum()
+                colnames["fraction_column"] = "freq"
 
         # application of main filters
         if self.functionality != "a":
@@ -165,16 +174,23 @@ class Filter:
 
         # basic column name in clonoset DF
         
-        count_column, fraction_column = decide_count_and_frac_columns(colnames, self.by_umi, suppress_warnings=True)
-        
-        rename_dict = {count_column: "count",
-                       fraction_column: "freq",
-                       colnames["cdr3aa_column"]: "cdr3aa",
+        count_column, fraction_column = decide_count_and_frac_columns(
+            colnames, self.by_umi or colnames["count_column"] is None, suppress_warnings=True
+        )
+        if fraction_column is None and colnames["count_column"] is None:
+            fraction_column = colnames["fraction_column"]
+
+        rename_dict = {colnames["cdr3aa_column"]: "cdr3aa",
                        colnames["cdr3nt_column"]: "cdr3nt",
                        colnames["v_column"]: "v",
                        colnames["d_column"]: "d",
                        colnames["j_column"]: "j"}
         c_clonoset = c_clonoset.rename(columns=rename_dict)
+        counts = clonoset[count_column]
+        c_clonoset["count"] = counts
+        c_clonoset["freq"] = (
+            counts / counts.sum() if fraction_column is None else clonoset[fraction_column]
+        )
         
         result_columns = ["count", "freq"]
         if "cdr3nt" in c_clonoset.columns:
@@ -183,10 +199,6 @@ class Filter:
         segment_borders_columns = ["VEnd", "DStart", "DEnd", "JStart"]
 
 
-        clonoset["cdr3aa"] = clonoset["cdr3aa"].fillna("")
-        clonoset["cdr3nt"] = clonoset["cdr3nt"].fillna("")
-        
-        
         # In the case of MiXCR and Bioadaptive format the segment type columns
         # usually show several segment variants with particular allele and score.
         # Here we extract only the name of the best hit without its score.
@@ -305,7 +317,7 @@ class Filter:
         umi_fraction_column = colnames["umi_fraction_column"]
 
         clonoset[fraction_column] = clonoset[count_column]/clonoset[count_column].sum()
-        if colnames["umi"]:
+        if umi_column is not None and umi_fraction_column is not None:
             clonoset[umi_fraction_column] = clonoset[umi_column]/clonoset[umi_column].sum()
         return clonoset
     

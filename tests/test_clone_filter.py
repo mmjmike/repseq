@@ -1,4 +1,5 @@
 import pandas as pd
+import pytest
 
 from repseq.clone_filter import Filter
 
@@ -160,6 +161,48 @@ def _filter_test_clonoset():
             },
         ]
     )
+
+
+@pytest.mark.parametrize("convert", [True, False])
+def test_filter_derives_missing_frequencies_from_aliased_counts(convert):
+    clonoset = _filter_test_clonoset().drop(columns=["freq", "cdr3nt"])
+    clonoset = clonoset.rename(columns={"count": "cloneCount"})
+
+    result = Filter(convert=convert, recount_fractions=False).apply(clonoset)
+
+    assert result["freq"].tolist() == [0.5, 0.3, 0.2]
+    assert "freq" not in clonoset.columns
+
+
+@pytest.mark.parametrize("convert", [True, False])
+def test_filter_recounts_generated_frequencies_after_filtering(convert):
+    clonoset = _filter_test_clonoset().drop(columns="freq")
+    clonoset["umi_count"] = [5, 4, 1]
+
+    result = Filter(convert=convert, count_threshold=6).apply(clonoset)
+
+    assert result["freq"].tolist() == [10 / 16, 6 / 16]
+    assert None not in result.columns
+
+
+def test_filter_derives_missing_frequencies_from_selected_umi_counts():
+    clonoset = _filter_test_clonoset().drop(columns="freq")
+    clonoset["umi_count"] = [5, 4, 1]
+
+    result = Filter(by_umi=True).apply(clonoset)
+
+    assert result["count"].tolist() == [5, 4, 1]
+    assert result["freq"].tolist() == [0.5, 0.4, 0.1]
+
+
+@pytest.mark.parametrize("convert", [True, False])
+def test_filter_uses_umi_counts_when_they_are_the_only_counts(convert):
+    clonoset = _filter_test_clonoset().drop(columns="freq")
+    clonoset = clonoset.rename(columns={"count": "umi_count"})
+
+    result = Filter(convert=convert).apply(clonoset)
+
+    assert result["freq"].tolist() == [0.5, 0.3, 0.2]
 
 
 def test_filter_white_list_exact_v_segment():
