@@ -1,11 +1,9 @@
 import pandas as pd
 import pytest
 from scipy.sparse import csr_matrix
-from types import SimpleNamespace
-import sys
 
 import repseq.diff_enrichment as rsde
-from repseq import intersections
+from repseq import clustering, intersections
 from repseq.count_table import CountTable
 
 
@@ -93,8 +91,7 @@ def test_analyzer_exposes_clusters_for_each_chain(monkeypatch):
         def to_count_table(self, by_freq=False):
             return _count_table(["a1", "a2"])
 
-    fake_module = SimpleNamespace(Clusters=FakeClusters)
-    monkeypatch.setitem(sys.modules, "repseq.clustering", fake_module)
+    monkeypatch.setattr(clustering, "Clusters", FakeClusters)
     analyzer = rsde.Analyzer(samples_df=_paired_samples(), clustering=True, cpu=2, verbose=False)
     analyzer.run_count_table()
     first = analyzer.clusters("TRA")
