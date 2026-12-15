@@ -4,6 +4,7 @@ import pandas as pd
 import dill
 import json
 import csv
+import re
 import bz2
 import gzip
 import lzma
@@ -150,6 +151,32 @@ IGBLAST_DTYPES = {
     "FUNCTIONAL": _STRING_DTYPE,
 }
 
+_IMMUNOSEQ_V2_COUNT_COLUMNS = ("count (templates/reads)", "templates", "count", "reads")
+_IMMUNOSEQ_V2_COLUMNS = {
+    "nucleotide": "cdr3nt",
+    "aminoAcid": "cdr3aa",
+    "vMaxResolved": "v",
+    "dMaxResolved": "d",
+    "jMaxResolved": "j",
+    "n1Index": "VEnd",
+    "dIndex": "DStart",
+    "n2Index": "DEnd",
+    "jIndex": "JStart",
+}
+_IMMUNOSEQ_V3_COLUMNS = {
+    "templates": "count",
+    "cdr3_rearrangement": "cdr3nt",
+    "cdr3_amino_acid": "cdr3aa",
+    "v_resolved": "v",
+    "d_resolved": "d",
+    "j_resolved": "j",
+    "frame_type": "frame_type",
+    "sample_name": "sample_name",
+    "species": "species",
+    "locus": "locus",
+}
+_IMMUNOSEQ_V3_REQUIRED = {"cdr3_amino_acid", "cdr3_rearrangement", "templates"}
+
 CLONOSET_FORMAT_DTYPES = {
     "MiXCR3": MIXCR_DTYPES,
     "MiXCR4": MIXCR_DTYPES,
@@ -157,6 +184,14 @@ CLONOSET_FORMAT_DTYPES = {
     "AIRR": AIRR_DTYPES,
     "IgBLAST": IGBLAST_DTYPES,
     "TRUST4": TRUST4_DTYPES,
+    "immunoSEQv2": {
+        **{column: VDJTOOLS_DTYPES[target] for column, target in _IMMUNOSEQ_V2_COLUMNS.items()},
+        **{column: _INTEGER_DTYPE for column in _IMMUNOSEQ_V2_COUNT_COLUMNS},
+    },
+    "immunoSEQv3": {
+        column: VDJTOOLS_DTYPES.get(target, _STRING_DTYPE)
+        for column, target in _IMMUNOSEQ_V3_COLUMNS.items()
+    },
 }
 
 
@@ -343,6 +378,12 @@ def _detect_clonoset_format(columns):
     column_set = set(columns)
     lower_columns = {str(column).lower() for column in columns}
 
+    if _IMMUNOSEQ_V3_REQUIRED.issubset(column_set):
+        return "immunoSEQv3"
+    if {"nucleotide", "aminoAcid"}.issubset(column_set) and column_set.intersection(
+        _IMMUNOSEQ_V2_COUNT_COLUMNS
+    ):
+        return "immunoSEQv2"
     if {"#count", "cdr3nt", "cdr3aa"}.issubset(lower_columns) or {
         "cdr3_dna", "cdr3_amino_acids"
     }.issubset(lower_columns):
@@ -371,6 +412,8 @@ def _read_typed_clonoset(filename, separator, columns, clonoset_format):
         "true_values": ["T", "TRUE", "True", "true"],
         "false_values": ["F", "FALSE", "False", "false"],
     }
+    if clonoset_format == "immunoSEQv3":
+        read_options["usecols"] = list(datatypes)
     with _open_clonoset_text(filename) as text_file:
         return pd.read_csv(text_file, **read_options)
 
@@ -392,7 +435,8 @@ def read_clonoset(
     The separator and clonoset format are detected from the first few lines,
     then format-specific pandas dtypes are used for the full read.
     Supported typed formats are MiXCR3, MiXCR4, VDJtools, AIRR, IgBLAST,
-    and TRUST4. Unknown column layouts are still read with inferred dtypes.
+    TRUST4, and Adaptive immunoSEQ v2 and v3. Unknown column layouts are
+    still read with inferred dtypes.
     
     Args:
         filename (str): path to clonoset file
@@ -414,7 +458,7 @@ def read_clonoset(
     Returns:
         clonoset (pd.DataFrame or Clonoset): DataFrame representation of the
             clonoset, or a `Clonoset` object when `as_clonoset=True`.
-            Bioadaptive clonosets are converted to vdjtools-like format.
+            immunoSEQ clonosets are always converted to VDJtools-like format.
     """
     
     
@@ -422,7 +466,7 @@ def read_clonoset(
     columns = _clonoset_columns(filename, separator)
     clonoset_format = _detect_clonoset_format(columns)
     clonoset = _read_typed_clonoset(filename, separator, columns, clonoset_format)
-    if "nucleotide" in clonoset.columns and "aminoAcid" in clonoset.columns:
+    if clonoset_format in ("immunoSEQv2", "immunoSEQv3"):
         clonoset = convert_bioadaptive_clonoset(clonoset)
     if as_clonoset:
         return Clonoset(
@@ -842,107 +886,109 @@ def open_json_report(filename):
 
 
 def convert_bioadaptive_clonoset(clonoset):
-    # clonoset = clonoset.loc[clonoset.sequenceStatus == "In"]
-    putative_colnames = ["count (templates/reads)", "count", "frequencyCount", "frequencyCount (%)", "nucleotide", "aminoAcid",
-                         "vMaxResolved", "dMaxResolved", "jMaxResolved", "n1Index", "dIndex", "n2Index", "jIndex"]
+    """Convert Adaptive immunoSEQ v2 or v3 columns to VDJtools-like columns."""
+    if _IMMUNOSEQ_V3_REQUIRED.issubset(clonoset.columns):
+        source_columns = _IMMUNOSEQ_V3_COLUMNS
+    else:
+        count_column = next(
+            (column for column in _IMMUNOSEQ_V2_COUNT_COLUMNS if column in clonoset),
+            None,
+        )
+        if count_column is None:
+            raise ValueError("No immunoSEQ v2 count column found")
+        source_columns = {count_column: "count", **_IMMUNOSEQ_V2_COLUMNS}
 
-    clonoset = clonoset[[c for c in putative_colnames if c in clonoset.columns]]
-    clonoset = clonoset.rename(columns={
-        "count (templates/reads)": "count",
-        "frequencyCount (%)": "freq",
-        "frequencyCount": "freq",
-        "nucleotide": "cdr3nt",
-        "aminoAcid": "cdr3aa",
-        "vMaxResolved": "v",
-        "dMaxResolved": "d",
-        "jMaxResolved": "j",
-        "n1Index":"VEnd",
-        "dIndex":"DStart",
-        "n2Index":"DEnd",
-        "jIndex":"JStart"
-    })
-    clonoset["v"] = clonoset["v"].apply(lambda x: recode_vdj_names_bioadaptive(x))
-    clonoset["d"] = clonoset["d"].apply(lambda x: recode_vdj_names_bioadaptive(x))
-    clonoset["j"] = clonoset["j"].apply(lambda x: recode_vdj_names_bioadaptive(x))
-    clonoset["freq"] = clonoset["count"]/clonoset["count"].sum()
+    selected_columns = [column for column in source_columns if column in clonoset]
+    clonoset = clonoset.loc[:, selected_columns].rename(columns=source_columns)
+    for column in ("v", "d", "j"):
+        if column in clonoset:
+            clonoset[column] = clonoset[column].map(recode_vdj_names_bioadaptive)
+    counts = clonoset["count"]
+    clonoset.insert(1, "freq", counts.astype(float) / counts.sum())
     clonoset["cdr3aa"] = clonoset["cdr3aa"].fillna("")
     return clonoset
 
+
+_ADAPTIVE_IMGT_ALIASES = {
+    "TRAV10-1": "TRAV10",
+    "TRAV11-1": "TRAV11",
+    "TRAV14-1": "TRAV14/DV4",
+    "TRAV15-1": "TRAV15",
+    "TRAV16-1": "TRAV16",
+    "TRAV17-1": "TRAV17",
+    "TRAV18-1": "TRAV18",
+    "TRAV19-1": "TRAV19",
+    "TRAV2-1": "TRAV2",
+    "TRAV20-1": "TRAV20",
+    "TRAV21-1": "TRAV21",
+    "TRAV22-1": "TRAV22",
+    "TRAV23-1": "TRAV23/DV6",
+    "TRAV24-1": "TRAV24",
+    "TRAV25-1": "TRAV25",
+    "TRAV27-1": "TRAV27",
+    "TRAV28-1": "TRAV28",
+    "TRAV29-1": "TRAV29/DV5",
+    "TRAV3-1": "TRAV3",
+    "TRAV30-1": "TRAV30",
+    "TRAV31-1": "TRAV31",
+    "TRAV32-1": "TRAV32",
+    "TRAV33-1": "TRAV33",
+    "TRAV34-1": "TRAV34",
+    "TRAV35-1": "TRAV35",
+    "TRAV36-1": "TRAV36/DV7",
+    "TRAV38-2": "TRAV38-2/DV8",
+    "TRAV39-1": "TRAV39",
+    "TRAV4-1": "TRAV4",
+    "TRAV40-1": "TRAV40",
+    "TRAV41-1": "TRAV41",
+    "TRAV5-1": "TRAV5",
+    "TRAV6-1": "TRAV6",
+    "TRAV7-1": "TRAV7",
+    "TRBD1-1": "TRBD1",
+    "TRBD2-1": "TRBD2",
+    "TRBV1-1": "TRBV1",
+    "TRBV13-1": "TRBV13",
+    "TRBV14-1": "TRBV14",
+    "TRBV15-1": "TRBV15",
+    "TRBV16-1": "TRBV16",
+    "TRBV17-1": "TRBV17",
+    "TRBV18-1": "TRBV18",
+    "TRBV19-1": "TRBV19",
+    "TRBV2-1": "TRBV2",
+    "TRBV20": "TRBV20-1",
+    "TRBV26-1": "TRBV26",
+    "TRBV27-1": "TRBV27",
+    "TRBV28-1": "TRBV28",
+    "TRBV30-1": "TRBV30",
+    "TRBV9-1": "TRBV9",
+    "TRBVA-1": "TRBVA",
+    "TRDV1-1": "TRDV1",
+    "TRDV2-1": "TRDV2",
+    "TRDV3-1": "TRDV3",
+}
+
+
 def recode_vdj_names_bioadaptive(vdj_name):
-    substitution_dict = {'TRAV2-1': 'TRAV2',
-                        'TRAV3-1': 'TRAV3',
-                        'TRAV4-1': 'TRAV4',
-                        'TRAV5-1': 'TRAV5',
-                        'TRAV6-1': 'TRAV6',
-                        'TRAV7-1': 'TRAV7',
-                        'TRAV10-1': 'TRAV10',
-                        'TRAV11-1': 'TRAV11',
-                        'TRAV14-1': 'TRAV14DV4',
-                        'TRAV15-1': 'TRAV15',
-                        'TRAV16-1': 'TRAV16',
-                        'TRAV17-1': 'TRAV17',
-                        'TRAV18-1': 'TRAV18',
-                        'TRAV19-1': 'TRAV19',
-                        'TRAV20-1': 'TRAV20',
-                        'TRAV21-1': 'TRAV21',
-                        'TRAV22-1': 'TRAV22',
-                        'TRAV23-1': 'TRAV23DV6',
-                        'TRAV24-1': 'TRAV24',
-                        'TRAV25-1': 'TRAV25',
-                        'TRAV27-1': 'TRAV27',
-                        'TRAV28-1': 'TRAV28',
-                        'TRAV29-1': 'TRAV29DV5',
-                        'TRAV30-1': 'TRAV30',
-                        'TRAV31-1': 'TRAV31',
-                        'TRAV32-1': 'TRAV32',
-                        'TRAV33-1': 'TRAV33',
-                        'TRAV34-1': 'TRAV34',
-                        'TRAV35-1': 'TRAV35',
-                        'TRAV36-1': 'TRAV36DV7',
-                        'TRAV38-2': 'TRAV38-2DV8',
-                        'TRAV39-1': 'TRAV39',
-                        'TRAV40-1': 'TRAV40',
-                        'TRAV41-1': 'TRAV41',
-                        'TRDV1-1': 'TRDV1',
-                        'TRDV2-1': 'TRDV2',
-                        'TRDV3-1': 'TRDV3',
-                        'TRBVA-1': 'TRBVA',
-                        'TRBV1-1': 'TRBV1',
-                        'TRBV1-1': 'TRBV1',
-                        'TRBV2-1': 'TRBV2',
-                        'TRBV03' : 'TRBV3',
-                        'TRBV04' : 'TRBV4',
-                        'TRBV05' : 'TRBV5',
-                        'TRBV06' : 'TRBV6',
-                        'TRBV07' : 'TRBV7',
-                        'TRBV9-1': 'TRBV9',
-                        'TRBV13-1': 'TRBV13',
-                        'TRBV14-1': 'TRBV14',
-                        'TRBV15-1': 'TRBV15',
-                        'TRBV16-1': 'TRBV16',
-                        'TRBV17-1': 'TRBV17',
-                        'TRBV18-1': 'TRBV18',
-                        'TRBV19-1': 'TRBV19',
-                        'TRBV20': 'TRBV20-1',
-                        'TRBV27-1': 'TRBV27',
-                        'TRBV28-1': 'TRBV28',
-                        'TRBV30-1': 'TRBV30'}
-    if not isinstance(vdj_name, str):
+    """Convert the first Adaptive gene call to IMGT and preserve its allele."""
+    if not isinstance(vdj_name, str) or not vdj_name.strip():
         return "."
-    vdj_name = vdj_name.replace("TCR", "TR").split("/")[0].split("*")[0].split("-or")[0]
-    name_split = vdj_name.split("-")
-    if len(name_split) > 1:
-        subfamily_name = str(int(name_split[1][:2])) + name_split[1][2:]
-        try:
-            family_name = str(int(name_split[0][-2:]))
-            segment = name_split[0][:-2]
-        except ValueError:
-            family_name = name_split[0]
-            segment = ""
-        vdj_name = segment + family_name + "-" + subfamily_name
-    if vdj_name in substitution_dict:
-        vdj_name = substitution_dict[vdj_name]
-    return vdj_name
+
+    # A slash can separate calls or be part of an IMGT dual-locus or orphon name.
+    first_call = re.split(r";|/(?!DV\d|OR\d)", vdj_name, maxsplit=1, flags=re.I)[0]
+    first_call = extract_segment(first_call, retain_allele=True).strip()
+    gene, separator, allele = first_call.partition("*")
+    gene = gene.upper()
+    if not gene.startswith(("TCR", "TR", "IG")):
+        return first_call
+
+    gene = re.sub(r"^TCR", "TR", gene)
+    gene = re.sub(r"(?<!\d)0+(?=\d)", "", gene)
+    gene = re.sub(r"[-/]?(OR\d+-\d+)$", r"/\1", gene)
+    gene = re.sub(r"^(TRAV\d+(?:-\d+)?)/?(DV\d+)$", r"\1/\2", gene)
+    gene = re.sub(r"^((?:TRAJ|TRDD|TRDJ|TRGJ|IGHJ|IGKJ|IGLJ)\d+)-1$", r"\1", gene)
+    gene = _ADAPTIVE_IMGT_ALIASES.get(gene, gene)
+    return gene + separator + allele
+
 
 def save_dill_dump(obj, filename):
     with open(filename, 'wb') as f: 

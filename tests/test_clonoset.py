@@ -1,6 +1,8 @@
 import pandas as pd
 import zipfile
 
+import pytest
+
 from repseq import Clonoset
 from repseq import io
 from repseq.clonoset import standardize_to_vdjtools_columns
@@ -157,6 +159,72 @@ def test_detect_clonoset_format_signatures():
     assert io._detect_clonoset_format(["sequence_id", "v_call", "j_call"]) == "AIRR"
     assert io._detect_clonoset_format(["SEQUENCE_ID", "SEQUENCE_INPUT", "V_CALL"]) == "IgBLAST"
     assert io._detect_clonoset_format(["#count", "CDR3nt", "CDR3aa", "V", "J"]) == "TRUST4"
+
+
+def test_read_clonoset_detects_immunoseq_v2(tmp_path):
+    path = tmp_path / "adaptive.tsv"
+    path.write_text(
+        "nucleotide\taminoAcid\tcount (templates/reads)\tfrequencyCount (%)\t"
+        "vMaxResolved\tdMaxResolved\tjMaxResolved\tn1Index\tjIndex\n"
+        "TGTGCC\tCA\t4\t100\tTCRBV05-01*002\tTCRBD01-01*01\tTCRBJ01-02*01\t1\t4\n"
+    )
+
+    result = io.read_clonoset(path)
+
+    assert result.iloc[0].to_dict() == {
+        "count": 4, "freq": 1.0, "cdr3nt": "TGTGCC", "cdr3aa": "CA",
+        "v": "TRBV5-1*002", "d": "TRBD1*01", "j": "TRBJ1-2*01",
+        "VEnd": 1, "JStart": 4,
+    }
+
+
+def test_read_clonoset_detects_immunoseq_v3(tmp_path):
+    path = tmp_path / "adaptive.csv.gz"
+    pd.DataFrame({
+        "v_resolved": ["TCRBV07-09*01", "TRBV20*02"],
+        "d_resolved": ["TRBD02*02", None],
+        "j_resolved": ["TCRBJ02-07*01", "TRBJ01-01"],
+        "frame_type": ["In", "Out"],
+        "cdr3_amino_acid": ["CA", None],
+        "cdr3_rearrangement": ["TGTGCC", "TGTGCT"],
+        "templates": [3, 1],
+        "sample_name": ["001", "001"],
+        "species": ["human", "human"],
+        "locus": ["TRB", "TRB"],
+        "other_column": [10, 11],
+    }).to_csv(path, index=False)
+
+    result = io.read_clonoset(path, as_clonoset=True)
+
+    assert list(result.columns) == [
+        "count", "freq", "cdr3nt", "cdr3aa", "v", "d", "j",
+        "frame_type", "sample_name", "species", "locus",
+    ]
+    assert result["count"].tolist() == [3, 1]
+    assert result["freq"].tolist() == [0.75, 0.25]
+    assert result["cdr3nt"].tolist() == ["TGTGCC", "TGTGCT"]
+    assert result["cdr3aa"].tolist() == ["CA", ""]
+    assert result["v"].tolist() == ["TRBV7-9*01", "TRBV20-1*02"]
+    assert result["d"].tolist() == ["TRBD2*02", "."]
+    assert result["j"].tolist() == ["TRBJ2-7*01", "TRBJ1-1"]
+    assert result["frame_type"].tolist() == ["In", "Out"]
+    assert result["sample_name"].tolist() == ["001", "001"]
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("TCRBV05-01*001/TCRBV05-06*02", "TRBV5-1*001"),
+        ("TCRAV14-01*02", "TRAV14/DV4*02"),
+        ("TRAV38-2/DV8*01", "TRAV38-2/DV8*01"),
+        ("TCRBV20/OR09-02*03", "TRBV20/OR9-2*03"),
+        ("TCRAJ09*002", "TRAJ9*002"),
+        ("IGHV3-23*04", "IGHV3-23*04"),
+        ("unresolved", "unresolved"),
+    ],
+)
+def test_recode_adaptive_vdj_names_preserves_alleles(source, expected):
+    assert io.recode_vdj_names_bioadaptive(source) == expected
 
 
 def test_clonoset_normalize_freq_returns_new_object():
