@@ -9,9 +9,11 @@ import bz2
 import gzip
 import lzma
 import zipfile
+import zlib
 import io
 import warnings
 from contextlib import contextmanager
+from itertools import islice
 from .clonoset import Clonoset, standardize_to_vdjtools_columns
 from .common_functions import extract_segment
 
@@ -485,6 +487,84 @@ def read_clonoset(
             copy=False,
         )
     return clonoset
+
+
+_IMMUNOSEQ_LOCUS_TO_CHAIN = {
+    "tra": "TRA", "tcra": "TRA", "tcralpha": "TRA", "alpha": "TRA",
+    "trb": "TRB", "tcrb": "TRB", "tcrbeta": "TRB", "beta": "TRB",
+    "trd": "TRD", "tcrd": "TRD", "tcrdelta": "TRD", "delta": "TRD",
+    "trg": "TRG", "tcrg": "TRG", "tcrgamma": "TRG", "gamma": "TRG",
+    "igh": "IGH", "igheavy": "IGH", "heavy": "IGH",
+    "igk": "IGK", "igkappa": "IGK", "kappa": "IGK",
+    "igl": "IGL", "iglambda": "IGL", "lambda": "IGL",
+}
+
+
+def _read_immunoseq_sample_metadata(text_file):
+    lines = islice(text_file, 50)
+    header = next(lines, "")
+    delimiter = "\t" if "\t" in header else ","
+    columns = [column.strip() for column in next(csv.reader([header], delimiter=delimiter))]
+    v2_columns = set(_IMMUNOSEQ_V2_COLUMNS).intersection(columns)
+    v3_columns = set(_IMMUNOSEQ_V3_COLUMNS).intersection(columns) - {
+        "sample_name", "species", "locus",
+    }
+    if len(v2_columns) < 2 and len(v3_columns) < 2:
+        return None
+
+    positions = {
+        re.sub(r"[\s_-]+", "", column.casefold()): i
+        for i, column in enumerate(columns)
+    }
+    sample_index = positions.get("samplename", positions.get("sample"))
+    locus_index = positions.get("locus")
+    if sample_index is None or locus_index is None:
+        return None
+
+    for row in csv.reader(lines, delimiter=delimiter):
+        if len(row) <= max(sample_index, locus_index):
+            continue
+        sample_id = row[sample_index].strip()
+        locus = re.sub(r"[\s_-]+", "", row[locus_index].casefold())
+        chain = _IMMUNOSEQ_LOCUS_TO_CHAIN.get(locus)
+        if sample_id and chain:
+            return sample_id, chain
+    return None
+
+
+def find_all_immunoseq_clonosets(folder):
+    """Find Adaptive immunoSEQ v2 and v3 clonoset files in a folder.
+
+    Scan .tsv, .txt, .tsv.gz and .txt.gz files directly in the folder. Read at
+    most 50 lines per file, including the header. Use the first row with a
+    sample name and a recognized locus. Skip unreadable files and files without
+    immunoSEQ columns or usable sample metadata.
+
+    Args:
+        folder (str or os.PathLike): Folder containing the clonoset exports.
+
+    Returns:
+        pd.DataFrame: One row per matching file, with `sample_id`, IMGT
+            `chain`, and absolute `filename` columns.
+    """
+    folder = os.path.abspath(folder)
+    records = []
+    with os.scandir(folder) as entries:
+        for entry in sorted(entries, key=lambda entry: entry.name):
+            if not entry.name.lower().endswith((".tsv", ".txt", ".tsv.gz", ".txt.gz")):
+                continue
+            try:
+                if not entry.is_file():
+                    continue
+                with _open_clonoset_text(entry.path) as text_file:
+                    sample_metadata = _read_immunoseq_sample_metadata(text_file)
+            except (OSError, EOFError, UnicodeError, csv.Error, zlib.error):
+                continue
+            if sample_metadata is not None:
+                sample_id, chain = sample_metadata
+                records.append((sample_id, chain, entry.path))
+
+    return pd.DataFrame(records, columns=["sample_id", "chain", "filename"])
 
 
 def _vdjtools_filename(row, has_chain):
