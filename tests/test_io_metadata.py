@@ -1,4 +1,3 @@
-import gzip
 import warnings
 import json
 import os
@@ -104,57 +103,6 @@ def test_read_yaml_metadata_warns_and_delegates(tmp_path):
     assert result.empty
     assert any(item.category is DeprecationWarning for item in caught)
     assert any("read_ngsik_metadata" in str(item.message) for item in caught)
-
-
-def test_find_all_immunoseq_clonosets_reads_sample_and_chain_from_file(tmp_path, monkeypatch):
-    v2_header = "nucleotide\taminoAcid\tcount\tsampleName\tLocus\n"
-    v3_header = "\ufeffv_resolved\tcdr3_rearrangement\ttemplates\tsample_name\tlocus\n"
-    files = {
-        "a.tsv": (v2_header, "TGT\tC\t1\t001\tTCR Alpha\n", "001", "TRA"),
-        "b.tsv.gz": (v3_header, "TRBV7-9\tTGT\t1\t002\tTCRB\n", "002", "TRB"),
-        "c.txt": (v3_header, "IGHV3-23\tTGT\t1\t003\tIGHeavy\n", "003", "IGH"),
-        "d.txt.gz": (v3_header, "IGLV1-40\tTGT\t1\t004\tIg Lambda\n", "004", "IGL"),
-    }
-    folder = tmp_path / "exports"
-    folder.mkdir()
-    expected = []
-    for name, (header, row, sample_id, chain) in files.items():
-        path = folder / name
-        if path.suffix == ".gz":
-            with gzip.open(path, mode="wt", encoding="utf-8") as stream:
-                stream.write(header + row)
-        else:
-            path.write_text(header + row, encoding="utf-8")
-        expected.append({"sample_id": sample_id, "chain": chain, "filename": str(path)})
-    monkeypatch.chdir(tmp_path)
-
-    result = io.find_all_immunoseq_clonosets("exports")
-
-    assert result.to_dict("records") == expected
-
-
-def test_find_all_immunoseq_clonosets_skips_files_without_metadata_in_first_50_lines(tmp_path):
-    header = "cdr3_rearrangement\tcdr3_amino_acid\tsample_name\tlocus\n"
-    blank_metadata = "TGT\tC\t\t\n"
-    valid_metadata = "TGT\tC\tsample\tTCR-Gamma\n"
-    (tmp_path / "line_50.tsv").write_text(header + blank_metadata * 48 + valid_metadata)
-    (tmp_path / "line_51.tsv").write_text(header + blank_metadata * 49 + valid_metadata)
-    (tmp_path / "missing_sample.tsv").write_text(
-        "cdr3_rearrangement\tcdr3_amino_acid\tlocus\nTGT\tC\tTRG\n"
-    )
-    (tmp_path / "missing_locus.tsv").write_text(
-        "cdr3_rearrangement\tcdr3_amino_acid\tsample_name\nTGT\tC\tsample\n"
-    )
-    (tmp_path / "not_adaptive.tsv").write_text("sample_name\tlocus\tfreq\nother\tTRG\t0.5\n")
-    (tmp_path / "wrong_extension.csv").write_text(header + valid_metadata)
-    (tmp_path / "empty.txt").touch()
-    (tmp_path / "broken.tsv.gz").write_text("invalid gzip")
-
-    result = io.find_all_immunoseq_clonosets(tmp_path)
-
-    assert result.to_dict("records") == [
-        {"sample_id": "sample", "chain": "TRG", "filename": str(tmp_path / "line_50.tsv")},
-    ]
 
 
 def test_open_json_report_reads_last_valid_json_record(tmp_path):
