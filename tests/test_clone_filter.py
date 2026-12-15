@@ -164,6 +164,24 @@ def _filter_test_clonoset():
 
 
 @pytest.mark.parametrize("convert", [True, False])
+def test_filter_preserves_frame_type_and_uses_it_before_cdr3(convert):
+    clonoset = _filter_test_clonoset().assign(
+        frame_type=["In", "Out", None],
+        cdr3aa=["CASS*GQYF", "CASSPGQYF", "CATDA_NTIYF"],
+    )
+
+    unfiltered = Filter(convert=convert).apply(clonoset)
+    functional = Filter(functionality="f", convert=convert).apply(clonoset)
+    nonfunctional = Filter(functionality="n", convert=convert).apply(clonoset)
+
+    pd.testing.assert_series_equal(unfiltered["frame_type"], clonoset["frame_type"])
+    assert functional["frame_type"].tolist() == ["In"]
+    pd.testing.assert_series_equal(
+        nonfunctional["frame_type"], clonoset["frame_type"].iloc[1:].reset_index(drop=True)
+    )
+
+
+@pytest.mark.parametrize("convert", [True, False])
 def test_filter_derives_missing_frequencies_from_aliased_counts(convert):
     clonoset = _filter_test_clonoset().drop(columns=["freq", "cdr3nt"])
     clonoset = clonoset.rename(columns={"count": "cloneCount"})

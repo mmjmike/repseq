@@ -24,10 +24,10 @@ class Filter:
         name (str): the name of the filter. Will be displayed in print
         functionality (str): Possible values:
             - "a" - any (default). No clones are filtered out
-            - "f" - only functional. Those, not having stop codons and 
-                frame shifts in CDR3 regions, or having non-empty values in CDR3 amino-acid
-                sequence
-            - "n" - only-nonfunctional - opposite to "f" - functional
+            - "f" - only functional clones
+            - "n" - only non-functional clones
+            `frame_type` values `In` and `Out` determine functionality when
+            available. Other rows are classified using their CDR3 sequences.
         downsample (int): the number of reads/UMIs to randomly downsample the clonoset to.
             default value 'None' - means not to apply downsampling
         top (int): the number of top biggest by reads/UMIs clonotypes to take from the clonoset.
@@ -234,9 +234,7 @@ class Filter:
         
         result_columns += [col for col in segment_borders_columns if col in c_clonoset.columns]    
         
-        # save "sample_id" column if it is present in clonoset
-        if "sample_id" in c_clonoset.columns:
-            result_columns.append("sample_id")
+        result_columns += [col for col in ("sample_id", "frame_type") if col in c_clonoset.columns]
         c_clonoset = c_clonoset.sort_values(by="count", ascending=False).reset_index(drop=True)
         return c_clonoset[result_columns]
     
@@ -461,13 +459,12 @@ class Filter:
         return clonoset.reset_index(drop=True)
     
     def _filter_by_functionality(self, clonoset_in, colnames):
-        clonoset = clonoset_in.copy()
-        
-        if self.functionality == "f":
-            clonoset = filter_by_functionality(clonoset, colnames=colnames, functional=True)
-        if self.functionality == "n":
-            clonoset = filter_by_functionality(clonoset, colnames=colnames, functional=False)
-            
+        clonoset = filter_by_functionality(
+            clonoset_in,
+            colnames=colnames,
+            functional=self.functionality == "f",
+            frame_type_column="frame_type" if "frame_type" in clonoset_in.columns else None,
+        )
         return clonoset.reset_index(drop=True)
             
     def __str__(self):

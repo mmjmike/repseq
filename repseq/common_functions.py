@@ -425,23 +425,36 @@ def decide_count_and_frac_columns(colnames, by_umi, suppress_warnings=False):
     return count_column, fraction_column
 
 
-def filter_by_functionality(clonoset_in, colnames=None, functional=True):
+def filter_by_functionality(clonoset_in, colnames=None, functional=True, *, frame_type_column=None):
     clonoset = clonoset_in.copy()
     if colnames is None:
         colnames = get_column_names_from_clonoset(clonoset)
-    cdr3aa_column = colnames["cdr3aa_column"]
-    cdr3nt_column = colnames["cdr3nt_column"]
-    cdr3aa = clonoset[cdr3aa_column].astype("string")
-    nonfunctional = cdr3aa.str.contains(r"\*|_", na=False) | cdr3aa.fillna("").eq("")
-    if cdr3nt_column is not None:
-        cdr3nt = clonoset[cdr3nt_column].astype("string")
-        nonfunctional |= cdr3nt.str.contains("region_not_covered", case=False, na=False)
+    if frame_type_column is None:
+        nonfunctional = _nonfunctional_cdr3(clonoset, colnames)
+    else:
+        frame_type = clonoset[frame_type_column]
+        nonfunctional = frame_type.isin(["Out"])
+        unclassified = ~frame_type.isin(["In", "Out"])
+        if unclassified.any():
+            nonfunctional.loc[unclassified] = _nonfunctional_cdr3(
+                clonoset.loc[unclassified], colnames
+            )
     if functional:
         clonoset = clonoset.loc[~nonfunctional]
     else:
         clonoset = clonoset.loc[nonfunctional]
 
     return clonoset
+
+
+def _nonfunctional_cdr3(clonoset, colnames):
+    cdr3aa = clonoset[colnames["cdr3aa_column"]].astype("string")
+    nonfunctional = cdr3aa.str.contains(r"\*|_", na=False) | cdr3aa.fillna("").eq("")
+    cdr3nt_column = colnames["cdr3nt_column"]
+    if cdr3nt_column is not None:
+        cdr3nt = clonoset[cdr3nt_column].astype("string")
+        nonfunctional |= cdr3nt.str.contains("region_not_covered", case=False, na=False)
+    return nonfunctional
 
 
 def get_column_names_from_clonoset(clonoset, *, normalize=str.lower, strict=False):
