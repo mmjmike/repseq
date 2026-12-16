@@ -2267,7 +2267,9 @@ class Clusters(list):
         return canonical_edges
 
 
-    def find_nodes_and_edges(self, mismatches, overlap_type, cpu=None, verbose=True):
+    def find_nodes_and_edges(
+        self, mismatches, overlap_type, cpu=None, verbose=True, split_cdr3=False
+    ):
         """
         Builds nodes from clonotypes and finds edges between similar sequences. 
         Parallel calculations are implemented.
@@ -2276,6 +2278,7 @@ class Clusters(list):
             self
             mismatches: Number of allowed mismatches for clustering.
             overlap_type: Rules for sequence comparison (e.g., "aaV", "ntVJ").
+            split_cdr3: Use a CDR3 half-sequence hash check for one mismatch.
 
         Returns:
             tuple: (single nodes, edges)
@@ -2343,8 +2346,11 @@ class Clusters(list):
             tasks.append(task)
         
         program_name = "Find neighbour clonotypes"
+        find_edges = self.find_edges_in_nodes_set_mp
+        if split_cdr3 and mismatches == 1:
+            find_edges = functools.partial(find_edges, split_cdr3=True)
         result_list = run_parallel_calculation(
-            self.find_edges_in_nodes_set_mp,
+            find_edges,
             tasks,
             program_name,
             verbose=verbose,
@@ -2364,8 +2370,10 @@ class Clusters(list):
         return list(single_nodes_set), edges
 
 
-    def find_edges_in_nodes_set_mp(self, args):
+    def find_edges_in_nodes_set_mp(self, args, split_cdr3=False):
         (nodes_list, mismatches, aa, check_v, check_j) = args
+        if split_cdr3 and mismatches == 1:
+            return self._find_edges_with_split_cdr3(nodes_list, aa, check_v, check_j)
         edges = []
         
         for i in range(len(nodes_list)-1):
@@ -2374,6 +2382,44 @@ class Clusters(list):
                 node_2=nodes_list[j]
                 if node_1.is_neighbour_of(node_2, mismatches, aa, check_v, check_j):
                     edges.append((node_1, node_2, 1)) #save unique codes
+        return edges
+
+
+    @staticmethod
+    def _find_edges_with_split_cdr3(nodes, aa, check_v, check_j):
+        if len(nodes) < 2:
+            return []
+
+        # Resolve hash collisions once so pairwise checks only compare integers.
+        sequence_ids = {}
+        cdr3_keys = []
+        for node in nodes:
+            sequence = node.seq_aa if aa else node.seq_nt
+            midpoint = (len(sequence) + 1) // 2
+            first = sequence_ids.setdefault(sequence[:midpoint], len(sequence_ids))
+            second = sequence_ids.setdefault(sequence[midpoint:], len(sequence_ids))
+            whole = sequence_ids.setdefault(sequence, len(sequence_ids))
+            cdr3_keys.append((first, second, whole))
+
+        edges = []
+        for i, (first_1, second_1, whole_1) in enumerate(cdr3_keys):
+            node_1 = nodes[i]
+            for j in range(i + 1, len(nodes)):
+                first_2, second_2, whole_2 = cdr3_keys[j]
+                first_matches = first_1 == first_2
+                second_matches = second_1 == second_2
+                if not (first_matches or second_matches):
+                    continue
+
+                node_2 = nodes[j]
+                if first_matches and second_matches and whole_1 == whole_2:
+                    if check_v and node_1.v != node_2.v:
+                        continue
+                    if check_j and node_1.j != node_2.j:
+                        continue
+                elif not node_1.is_neighbour_of(node_2, 1, aa, check_v, check_j):
+                    continue
+                edges.append((node_1, node_2, 1))
         return edges
 
 
@@ -2544,7 +2590,8 @@ class Clusters(list):
                         tcrdist_radius=None,
                         cpu=None,
                         verbose=True,
-                        verbosity=None):
+                        verbosity=None,
+                        split_cdr3=False):
         """
         Creates clusters of clonotypes using either mismatch-based or distance-based methods.
 
@@ -2557,6 +2604,8 @@ class Clusters(list):
             overlap_type (str): Sequence comparison rule (possible values are: "aa", "aaV", "aaVJ", "nt", "ntV", "ntVJ").
             mismatches (int): Maximum allowed mismatches for clustering.
             tcrdist_radius (int, optional): TCRdist radius.
+            split_cdr3 (bool): Use a CDR3 half-sequence hash check in mismatch-based
+                clustering when mismatches is 1. Defaults to False.
 
         Returns:
             list: List of clusters (nx.Graph objects).
@@ -2593,6 +2642,9 @@ class Clusters(list):
                 "mismatches": mismatches,
             }
             cache_parameters = ("mismatches", overlap_type, mismatches)
+            if split_cdr3 and mismatches == 1:
+                cluster_parameters["split_cdr3"] = True
+                cache_parameters += (True,)
         cache_signature = (
             self._clonotypes_revision,
             id(self.clonotypes),
@@ -2622,8 +2674,11 @@ class Clusters(list):
                 radius=tcrdist_radius, cpu=cpu, verbose=verbose
             )
         else:
+            edge_options = (
+                {"split_cdr3": True} if "split_cdr3" in cluster_parameters else {}
+            )
             nodes, edges = self.find_nodes_and_edges(
-                mismatches, overlap_type, cpu=cpu, verbose=verbose
+                mismatches, overlap_type, cpu=cpu, verbose=verbose, **edge_options
             )
         
         graph_nodes_by_id = {}

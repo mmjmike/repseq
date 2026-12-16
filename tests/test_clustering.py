@@ -934,6 +934,64 @@ def test_create_clusters_tracks_parameters_and_reuses_identical_result(
     assert "already created from the same clonotypes" in output
 
 
+@pytest.mark.parametrize(
+    "overlap_type,cdr3_column,sequences",
+    [
+        ("aaVJ", "cdr3aa", ["CASST", "CASST", "CATST", "FATST", "CAFFT"]),
+        ("ntVJ", "cdr3nt", ["AACGTT", "AACGTT", "AAAGTT", "TAAGTT", "AACTTTT"]),
+    ],
+)
+def test_create_clusters_split_cdr3_preserves_edges_and_prunes_comparisons(
+    monkeypatch, overlap_type, cdr3_column, sequences
+):
+    other_cdr3 = "cdr3nt" if cdr3_column == "cdr3aa" else "cdr3aa"
+    pooled = pd.DataFrame(
+        {
+            cdr3_column: [*sequences, sequences[0]],
+            other_cdr3: ["TGTGCT" if other_cdr3 == "cdr3nt" else "CASST"] * 6,
+            "v": ["TRBV1"] * 5 + ["TRBV2"],
+            "j": ["TRBJ1"] * 6,
+            "sample_id": ["sample_1"] * 6,
+            "freq": [1 / 6] * 6,
+            "count": [1] * 6,
+        }
+    )
+    clusters = Clusters()
+    clusters.read_from_pooled_clonoset(pooled, verbose=False)
+    options = dict(overlap_type=overlap_type, cpu=1, verbose=False)
+    clusters.create_clusters(**options)
+    baseline = clusters.clusters
+
+    comparisons = []
+    compare = Node.is_neighbour_of
+
+    def track_comparison(node, other, *args):
+        comparisons.append((node.id, other.id))
+        return compare(node, other, *args)
+
+    monkeypatch.setattr(Node, "is_neighbour_of", track_comparison)
+    clusters.create_clusters(split_cdr3=True, **options)
+
+    assert clusters.clusters is not baseline
+    assert clusters.state_parameters["clusters_created"]["split_cdr3"] is True
+    assert comparisons == [(0, 2), (0, 3), (1, 2), (1, 3), (2, 3)]
+
+    def edges(cluster_list):
+        return {
+            (min(a.id, b.id), max(a.id, b.id), data["length"])
+            for cluster in cluster_list
+            for a, b, data in cluster.edges(data=True)
+        }
+
+    assert edges(clusters) == edges(baseline) == {(0, 1, 1), (0, 2, 1), (1, 2, 1), (2, 3, 1)}
+    assert sorted(map(len, clusters)) == [1, 1, 4]
+
+    comparisons.clear()
+    clusters.create_clusters(mismatches=2, split_cdr3=True, **options)
+    assert len(comparisons) == 10
+    assert (0, 3, 1) in edges(clusters)
+
+
 def test_properties_are_cached_and_return_defensive_copies(monkeypatch):
     clusters = _clusters_with_two_samples()
     original_eccentricity = clustering_module.nx.eccentricity
