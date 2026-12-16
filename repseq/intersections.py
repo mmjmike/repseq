@@ -318,6 +318,8 @@ def count_table(clonosets_df, cl_filter=None, overlap_type="aaV", mismatches=0, 
     unique_clonotypes = custom_clonotypes
     if unique_clonotypes is None:
         unique_clonotypes = find_unique_clonotypes_in_clonoset_dicts(clonoset_dicts)
+    if verbose:
+        print(f"Unique clonotypes: {len(unique_clonotypes)}")
     
     tasks = []
     for sample_id in sample_ids:
