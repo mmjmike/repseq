@@ -722,14 +722,18 @@ def pair_chains(
 
     Returns
     -------
-    pandas.DataFrame
+    pandas.DataFrame or None
         Score matrix with table-2 features on rows and table-1 features on
-        columns.
+        columns. Returns None if a CountTable exceeds the dense conversion limit.
     """
     if isinstance(count_table1, CountTable):
         count_table1 = count_table1.to_pandas()
+        if count_table1 is None:
+            return None
     if isinstance(count_table2, CountTable):
         count_table2 = count_table2.to_pandas()
+        if count_table2 is None:
+            return None
     method = _normalize_pair_chain_method(method)
     feature_column1, feature_column2 = _pair_chain_feature_columns(
         count_table1,

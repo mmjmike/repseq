@@ -23,6 +23,8 @@ from matplotlib.patches import Ellipse, Patch
 from matplotlib.transforms import Bbox
 from scipy.cluster.hierarchy import dendrogram, leaves_list, linkage
 
+from .count_table import CountTable
+
 
 CDR3AA_STATS_PROPERTIES = [
     "mean_cdr3nt_len",
@@ -2979,7 +2981,7 @@ def de_heatmap(
 
     Parameters
     ----------
-    statistics_table : pandas.DataFrame
+    statistics_table : pandas.DataFrame or CountTable
         A user-filtered table returned by ``diff_enrichment.calc_statistics``.
         It must contain ``enriched_in`` and numeric sample count columns. If
         ``postfilter_pass`` or ``prefilter_pass`` is present, only ``True``
@@ -3006,9 +3008,11 @@ def de_heatmap(
     matplotlib.figure.Figure
         Closed annotated heatmap figure.
     """
-    if not isinstance(statistics_table, pd.DataFrame):
-        raise TypeError("statistics_table must be a pandas DataFrame")
-    if statistics_table.empty:
+    sparse_table = statistics_table if isinstance(statistics_table, CountTable) else None
+    feature_data = sparse_table.features if sparse_table is not None else statistics_table
+    if not isinstance(feature_data, pd.DataFrame):
+        raise TypeError("statistics_table must be a pandas DataFrame or CountTable")
+    if feature_data.empty:
         raise ValueError("statistics_table is empty")
     if not isinstance(samples_metadata, pd.DataFrame):
         raise TypeError("samples_metadata must be a pandas DataFrame")
@@ -3021,9 +3025,9 @@ def de_heatmap(
             "samples_metadata must contain columns 'sample_id' and 'group'; "
             f"missing: {sorted(missing_metadata_columns)}"
         )
-    if "enriched_in" not in statistics_table.columns:
+    if "enriched_in" not in feature_data:
         raise ValueError("statistics_table must contain an 'enriched_in' column")
-    plotted_table = statistics_table
+    plotted_table = feature_data
     for pass_column in ["postfilter_pass", "prefilter_pass"]:
         if pass_column not in plotted_table.columns:
             continue
@@ -3056,11 +3060,11 @@ def de_heatmap(
         )
 
     feature_column = (
-        plotted_table.columns[0]
+        statistics_table.columns[0]
         if feature_column is None
         else feature_column
     )
-    if feature_column not in plotted_table.columns:
+    if feature_column not in statistics_table.columns:
         raise ValueError(f"feature_column {feature_column!r} is not in statistics_table")
 
     metadata = samples_metadata.set_index("sample_id")
@@ -3075,13 +3079,20 @@ def de_heatmap(
             f"samples_metadata['group']: {missing_enriched_groups}"
         )
 
-    numeric_columns = list(
-        plotted_table.select_dtypes(include="number").columns
-    )
+    if sparse_table is None:
+        count_columns = plotted_table.columns
+        numeric_columns = set(plotted_table.select_dtypes(include="number").columns)
+    else:
+        count_columns = sparse_table.sample_ids
+        numeric_columns = (
+            set(count_columns)
+            if np.issubdtype(sparse_table.matrix.dtype, np.number)
+            else set()
+        )
     metadata_sample_ids = set(samples_metadata["sample_id"])
     sample_columns = [
         column
-        for column in plotted_table.columns
+        for column in count_columns
         if column in metadata_sample_ids and column in numeric_columns
     ]
     if not sample_columns:
@@ -3090,7 +3101,7 @@ def de_heatmap(
         )
     non_numeric_samples = [
         column
-        for column in plotted_table.columns
+        for column in count_columns
         if column in metadata_sample_ids and column not in numeric_columns
     ]
     if non_numeric_samples:
@@ -3107,14 +3118,24 @@ def de_heatmap(
         sample_groups,
         group_order,
     )
-    matrix = plotted_table[sample_order].apply(pd.to_numeric, errors="coerce")
-    invalid = plotted_table[sample_order].notna() & matrix.isna()
-    if invalid.any().any():
-        raise ValueError("Sample count columns must contain numeric values")
-    matrix.index = pd.Index(
-        plotted_table[feature_column].astype(str),
-        name=str(feature_column),
-    )
+    if sparse_table is None:
+        counts = plotted_table[sample_order]
+        matrix = counts.apply(pd.to_numeric, errors="coerce")
+        if (counts.notna() & matrix.isna()).any().any():
+            raise ValueError("Sample count columns must contain numeric values")
+    else:
+        rows = plotted_table.index.to_numpy()
+        columns = pd.Index(sparse_table.sample_ids).get_indexer(sample_order)
+        matrix = pd.DataFrame(
+            sparse_table.matrix[rows[:, None], columns].toarray(),
+            columns=sample_order,
+        )
+    if sparse_table is not None and feature_column not in plotted_table:
+        column = sparse_table.sample_ids.index(feature_column)
+        labels = sparse_table.matrix[rows, column].toarray().ravel()
+    else:
+        labels = plotted_table[feature_column]
+    matrix.index = pd.Index(labels, name=str(feature_column)).astype(str)
     original_values = matrix.astype(float)
     color_values = original_values.copy()
     if log_values:
@@ -3409,8 +3430,10 @@ def de_pairing(
 
     Parameters
     ----------
-    pairing_matrix : pandas.DataFrame
-        Numeric score matrix returned by ``diff_enrichment.pair_chains``.
+    pairing_matrix : pandas.DataFrame or CountTable
+        Numeric score matrix returned by ``diff_enrichment.pair_chains``. For
+        a CountTable, the matrix values are used as scores, with the table
+        index and sample IDs as axis labels.
     log_minus : bool, default False
         Color cells by ``-log10(value)``. Zeros are replaced by one tenth of
         the smallest positive score before transformation. Original scores
@@ -3426,11 +3449,18 @@ def de_pairing(
 
     Returns
     -------
-    matplotlib.figure.Figure
-        A closed pairing heatmap figure.
+    matplotlib.figure.Figure or None
+        A closed pairing heatmap figure. Returns None if the CountTable
+        exceeds the dense conversion limit.
     """
+    if isinstance(pairing_matrix, CountTable):
+        n_feature_columns = len(pairing_matrix.features.columns)
+        pairing_matrix = pairing_matrix.to_pandas()
+        if pairing_matrix is None:
+            return None
+        pairing_matrix = pairing_matrix.iloc[:, n_feature_columns:]
     if not isinstance(pairing_matrix, pd.DataFrame):
-        raise TypeError("pairing_matrix must be a pandas DataFrame")
+        raise TypeError("pairing_matrix must be a pandas DataFrame or CountTable")
     if pairing_matrix.empty:
         raise ValueError("pairing_matrix must not be empty")
     original_values = pairing_matrix.apply(pd.to_numeric, errors="coerce")
@@ -3650,8 +3680,10 @@ def tcrnet_volcano(
 
 
 def _prepare_de_volcano_data(statistics_table, p_column):
+    if isinstance(statistics_table, CountTable):
+        statistics_table = statistics_table.features
     if not isinstance(statistics_table, pd.DataFrame):
-        raise TypeError("statistics_table must be a pandas DataFrame")
+        raise TypeError("statistics_table must be a pandas DataFrame or CountTable")
     if p_column not in {"p_adj", "p_val"}:
         raise ValueError("p_column must be either 'p_adj' or 'p_val'")
     required_columns = {
@@ -3717,7 +3749,7 @@ def de_volcano(
 
     Parameters
     ----------
-    statistics_table : pandas.DataFrame
+    statistics_table : pandas.DataFrame or CountTable
         A table returned by ``diff_enrichment.calc_statistics``.
     p_column : {"p_adj", "p_val"}, default "p_adj"
         P-value column used for the vertical axis.

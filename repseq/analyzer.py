@@ -516,8 +516,12 @@ class Analyzer:
         table1, table2 = self._results[first]["postfiltered"], self._results[second]["postfiltered"]
         if isinstance(table1, CountTable):
             table1 = table1.to_pandas()
+            if table1 is None:
+                return None
         if isinstance(table2, CountTable):
             table2 = table2.to_pandas()
+            if table2 is None:
+                return None
         ids1 = table1.loc[table1[POSTFILTER_COLUMN], table1.columns[0]].tolist()
         ids2 = table2.loc[table2[POSTFILTER_COLUMN], table2.columns[0]].tolist()
         pairing_metadata = self._samples_df
@@ -707,8 +711,6 @@ class Analyzer:
             table = self._get_result("statistics_df", chain=selected)
         if table is None:
             return None
-        if isinstance(table, CountTable):
-            table = table.to_pandas()
         return de_volcano(
             table,
             by_mean_count=by_mean_count,
@@ -723,8 +725,6 @@ class Analyzer:
         table = self._get_result("postfiltered", chain=selected)
         if table is None:
             return None
-        if isinstance(table, CountTable):
-            table = table.to_pandas()
         return de_heatmap(table, self._branch_samples(selected), **kwargs)
 
     def plot_pairing(self, **kwargs):

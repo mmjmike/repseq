@@ -11,6 +11,7 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.colors import to_rgba
 
 from repseq import plot as rsplot
+from repseq.count_table import CountTable
 
 
 def _stats_df():
@@ -1996,6 +1997,19 @@ def test_de_pairing_rejects_negative_log_transformed_values():
         rsplot.de_pairing(matrix, log_minus=True)
 
 
+def test_de_pairing_accepts_count_table():
+    scores = _pairing_matrix()
+    features = pd.DataFrame({"annotation": ["a", "b"]}, index=scores.index)
+    table = CountTable(scores.to_numpy(), features, scores.columns)
+    table.attrs = scores.attrs.copy()
+
+    fig = rsplot.de_pairing(table)
+    heatmap = next(ax for ax in fig.axes if ax.get_title() == "Chain pairing")
+    assert [tick.get_text() for tick in heatmap.get_xticklabels()] == scores.columns.tolist()
+    assert [tick.get_text() for tick in heatmap.get_yticklabels()] == scores.index.tolist()
+    assert any(ax.get_ylabel() == "JSD" for ax in fig.axes)
+
+
 def _de_heatmap_inputs(sample_order=None):
     sample_order = sample_order or ["a1", "b1", "a2", "b2"]
     sample_values = {
@@ -2170,10 +2184,19 @@ def test_de_heatmap_uses_only_features_passing_available_filter_column(
     ]
 
 
-def test_de_heatmap_combines_prefilter_and_postfilter_pass_columns():
+@pytest.mark.parametrize("as_count_table", [False, True])
+def test_de_heatmap_combines_prefilter_and_postfilter_pass_columns(as_count_table):
     statistics_table, metadata = _de_heatmap_inputs()
     statistics_table["prefilter_pass"] = [True, True]
     statistics_table["postfilter_pass"] = [True, False]
+    if as_count_table:
+        sample_ids = metadata["sample_id"].tolist()
+        matrix = statistics_table[sample_ids].assign(extra_sample=[10, 20])
+        statistics_table = CountTable(
+            matrix.to_numpy(),
+            statistics_table.drop(columns=sample_ids).set_axis([5, 5]),
+            matrix.columns,
+        )
 
     fig = rsplot.de_heatmap(statistics_table, metadata, show_values=False)
     heatmap = next(ax for ax in fig.axes if ax.get_ylabel() == "feature")
@@ -2195,8 +2218,14 @@ def _de_volcano_table():
     )
 
 
-def test_de_volcano_uses_adjusted_p_values_sizes_colors_and_drops_na():
-    fig = rsplot.de_volcano(_de_volcano_table())
+@pytest.mark.parametrize("as_count_table", [False, True])
+def test_de_volcano_uses_adjusted_p_values_sizes_colors_and_drops_na(as_count_table):
+    table = _de_volcano_table()
+    if as_count_table:
+        table = CountTable(
+            np.zeros((len(table), 1)), table.set_axis([1, 1, 2, 2, 3]), ["sample"]
+        )
+    fig = rsplot.de_volcano(table)
     ax = fig.axes[0]
     points = ax.collections[0]
     offsets = np.asarray(points.get_offsets())
