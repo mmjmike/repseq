@@ -75,6 +75,26 @@ def test_read_clonoset_can_return_clonoset(tmp_path):
     )
 
 
+@pytest.mark.parametrize(
+    ("sequence_column", "count_column"),
+    [("cdr3aa", "count"), ("aaSeqCDR3", "readCount")],
+)
+def test_read_clonoset_fills_entirely_empty_count_column(
+    tmp_path, sequence_column, count_column,
+):
+    path = tmp_path / "sample.tsv"
+    pd.DataFrame({
+        sequence_column: ["CASSLG", "CASSQG"],
+        count_column: [None, None],
+    }).to_csv(path, sep="\t", index=False)
+
+    result = io.read_clonoset(path)
+
+    assert result[count_column].tolist() == [1, 1]
+    assert str(result[count_column].dtype) == "Int64"
+    assert io.read_clonoset(path, standardize=True)["count"].tolist() == [1, 1]
+
+
 def test_read_clonoset_detects_comma_and_mixcr4_dtypes(tmp_path):
     path = tmp_path / "sample.csv"
     pd.DataFrame(
@@ -176,6 +196,20 @@ def test_read_clonoset_detects_immunoseq_v2(tmp_path):
         "v": "TRBV5-1*002", "d": "TRBD1*01", "j": "TRBJ1-2*01",
         "VEnd": 1, "JStart": 4,
     }
+
+
+def test_read_clonoset_fills_immunoseq_counts_before_calculating_frequencies(tmp_path):
+    path = tmp_path / "adaptive.tsv"
+    path.write_text(
+        "nucleotide\taminoAcid\tcount (templates/reads)\n"
+        "TGTGCC\tCA\t\n"
+        "TGTGCT\tCA\t\n"
+    )
+
+    result = io.read_clonoset(path)
+
+    assert result["count"].tolist() == [1, 1]
+    assert result["freq"].tolist() == [0.5, 0.5]
 
 
 def test_read_clonoset_detects_immunoseq_v3(tmp_path):

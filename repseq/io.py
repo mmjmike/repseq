@@ -13,7 +13,7 @@ import io
 import warnings
 from contextlib import contextmanager
 from .clonoset import Clonoset, standardize_to_vdjtools_columns
-from .common_functions import extract_segment
+from .common_functions import extract_segment, get_column_names_from_clonoset
 
 
 _STRING_DTYPE = "string"
@@ -437,6 +437,8 @@ def read_clonoset(
     Supported typed formats are MiXCR3, MiXCR4, VDJtools, AIRR, IgBLAST,
     TRUST4, and Adaptive immunoSEQ v2 and v3. Unknown column layouts are
     still read with inferred dtypes.
+    If every value in the detected count column is missing, each row is
+    assigned a count of 1.
     
     Args:
         filename (str): path to clonoset file
@@ -466,7 +468,21 @@ def read_clonoset(
     columns = _clonoset_columns(filename, separator)
     clonoset_format = _detect_clonoset_format(columns)
     clonoset = _read_typed_clonoset(filename, separator, columns, clonoset_format)
-    if clonoset_format in ("immunoSEQv2", "immunoSEQv3"):
+    is_immunoseq = clonoset_format in ("immunoSEQv2", "immunoSEQv3")
+    if is_immunoseq:
+        count_column = next(
+            (column for column in _IMMUNOSEQ_V2_COUNT_COLUMNS if column in clonoset),
+            None,
+        )
+    else:
+        count_column = get_column_names_from_clonoset(clonoset)["count_column"]
+    if (
+        count_column is not None
+        and not clonoset.empty
+        and clonoset[count_column].isna().all()
+    ):
+        clonoset[count_column] = pd.Series(1, index=clonoset.index, dtype=_INTEGER_DTYPE)
+    if is_immunoseq:
         clonoset = convert_bioadaptive_clonoset(clonoset)
     if as_clonoset:
         return Clonoset(
