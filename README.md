@@ -1,75 +1,55 @@
 # RepSeq
 
-## Purpose
+RepSeq is a Python toolkit for analyzing bulk T-cell receptor (TCR) and B-cell receptor (BCR) sequencing data. It works with clonotype tables (clonosets) and sample metadata. For projects starting from FASTQ files, RepSeq can run MiXCR to generate clonosets.
 
-The purpose of this Python library is to make the postanalysis of TCR/BCR repertoire sequencing data easy and modular.
+![RepSeq inputs and modules, from FASTQ files and clonotype tables to filtering, statistics, repertoire comparison, clustering, enrichment, BCR lineage analysis, and plotting](https://raw.githubusercontent.com/mmjmike/repseq/main/docs/images_docs/repseq_description.png)
+
+## Installation
+
+### PyPI
+
+With Python 3.9 or newer, install RepSeq in your Python environment.
+
+```bash
+python -m pip install repseq
+```
+
+For optional features such as Leiden community detection, sequence logos, and OLGA-based generation probability calculations, install the relevant extras.
+
+```bash
+python -m pip install "repseq[clustering,pgen]"
+```
+
+### Conda
+
+On Linux x86-64, create the environment from `repseq.yml` in the repository root. The file pins the dependencies and installs RepSeq 0.1.3 through pip.
+
+```bash
+git clone https://github.com/mmjmike/repseq.git
+cd repseq
+conda env create --name repseq --file repseq.yml
+conda activate repseq
+```
+
+Verify either installation with `python -m pip show repseq`.
+
+See the [installation guide](https://mmjmike.github.io/repseq/installation/) for all extras, updating, and installing from a checkout.
 
 ## Main modules
 
-### Clonosets
+| Modules | What they do |
+| --- | --- |
+| `io`, `clonosets`, `clonoset` | Read MiXCR 3/4, VDJtools, AIRR, IgBLAST, TRUST4, and Adaptive immunoSEQ tables. Find and pool clonosets, and export AIRR or VDJtools tables. |
+| `clone_filter` | Select productive or nonproductive clones, keep the top clonotypes, downsample reads or unique molecular identifiers (UMIs), and pool clonotypes by shared CDR3 and gene segments. |
+| `stats` | Summarize counts, CDR3 length and amino acid properties, alpha diversity, rarefaction, convergence, and gene segment or isotype usage. |
+| `intersections`, `beta`, `count_table` | Compare repertoires using exact or mismatch-tolerant matches, calculate beta diversity, run TCRnet, and build feature-by-sample count tables for clonotypes or clusters. |
+| `clustering` | Build clonotype similarity networks from CDR3 matches or TCRdist, detect communities, run ALICE, and export networks to Cytoscape. |
+| `diff_enrichment`, `diffexp` | Test for differences in clonotype or cluster recurrence and abundance across sample groups, and pair enriched features across receptor chains. |
+| `mixcr`, `bcr` | Run MiXCR 4 locally or through Slurm, summarize processing reports, and analyze BCR lineage trees and somatic hypermutation. |
+| `plot` | Visualize repertoire statistics, overlap, beta diversity, and differential enrichment with plots such as heatmaps, multidimensional scaling (MDS) projections, and volcano plots. |
 
-Manipulations with groups of clonosets:
-- creating clonosets DataFrames by searching for typical filenames in directories
-- detecting clonoset formats
-- filtering out non-target clonosets (same sample_id, but with low % of reads)
-- pooling clonosets into one
+## Example outputs
 
-### Stats
+![Illustrations of CDR3 properties and lengths, alpha and beta diversity, repertoire overlap, segment usage, differential enrichment, clonotype networks, BCR lineage trees, clonotype tracking, and somatic hypermutation](https://raw.githubusercontent.com/mmjmike/repseq/main/docs/images_docs/repseq_basic_plots.png)
 
-- Basic clonoset properties, like clone/read/umi counts functional or with OOF/Stops
-- CDR3 amino acid properties: N-counts, physico-chemical properties, Kidera Factors
-- Diversity statistics: observed diversity, (normalized) Shannon-Wiener, chao1
-- Convergence estimate
-- V/D/J/C-gene frequencies or VJ-combinations
-
-All calculations are parallelized
-
-### Intersections
-
-- Find parwise intersecting clonotypes between clonosets
-- Intersection metrics: F, F2, D
-- Count tables for clonotypes (similarity groups of clonotypes)
-- Intersect clusters with clonosets
-- TCRnet integration
-
-### Clustering
-
-This module implements different immune repertoire clustering analyses:
-- basic clustering: using hamming distance similarity in CDR3 regions and/or same V/J-segments
-- tcr-dist clustering: using distance metrics from tcrdist software
-- ALICE: find expanded clonotypes by analyzing the probability of neighbour generation with OLGA algrorithm
-- split clusters with community detection algorithms (Louvain, Leiden)
-- easy and modular customisation of cluster analysis
-- output graphs and metadata to Cytoscape format
-
-Graph representation with NetworkX library
-
-### DiffExp
-
-- find differentially expressing clonotypes/clusters of clonotypes in CFSE-assays or similar experiments
-
-### Clone Filter
-
-Easy filtering of clonosets by one Filter object, integrated with other analysis procedures
-
-Filtering includes following features:
-- counting by reads/UMIs/clonotypes
-- use top N clonotypes (tails mixing included for randomly mixing clonotypes with same counts)
-- randomly downsample to N UMIs/reads (you can specify `seed`, highly recommended for reproducibility)
-- remove low count clonotypes
-- filter out non-functional(OOF,Stop in CDR3)/functional clonotypes
-- white/black list of clonotypes
-- recount frequencies (by reads/UMIs)
-- convert to vdjtools-like format
-- combine (pool) clonotypes with similar features: CDR3/V/J 
-
-### IO-module
-
-- reads and understands clonosets of following formats: MiXCR 3/4, vdjtools, Adaptive Biosciences
-- tsv, .gz, .zip
-
-### MiXCR
-
-As MiXCR is the leading software for generating clonoset tables from raw FastQ files this module helps to run MiXCR 4 batch analyses locally or with the SLURM queue manager.
-
-Easy accumulation of most sensible processing data from json-reports of MiXCR into one table
+[Browse the usage guides and API reference](https://mmjmike.github.io/repseq/).

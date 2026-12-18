@@ -1,12 +1,9 @@
 # Usage: differential expression analysis 
 
 !!! note "Setting up the environment"
-    Before getting started, make sure that main_repseq environment is chosen. Otherwise, check the [installation guide](installation.md)
+    Use the Python environment where you installed RepSeq. See the [installation guide](installation.md).
 
 ```py
-import sys
-REPSEQ_PATH = 'your_path_to_repseq'
-sys.path.append(REPSEQ_PATH)
 from repseq import io as repseqio
 from repseq import common_functions as cf
 from repseq import mixcr as mx

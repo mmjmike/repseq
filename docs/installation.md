@@ -1,58 +1,71 @@
 # Installation
 
-## PyPI installation
+Install the PyPI package in a Python environment, or use the repository's pinned Conda environment on Linux x86-64.
 
-Install the core package from PyPI:
+## PyPI
+
+With Python 3.9 or newer, run the following in your Python environment.
 
 ```bash
-pip install repseq
+python -m pip install repseq
 ```
 
-Optional functionality is distributed as extras:
+Install optional extras as needed. You can combine them in one command, for example `python -m pip install "repseq[clustering,pgen]"`.
+
+| Extra | Adds |
+| --- | --- |
+| `clustering` | igraph, Leiden community detection, and sequence logos |
+| `pgen` | OLGA for generation probability calculations and ALICE workflows |
+| `tcrdist` | The optional `tcrdist3` package |
+| `r` | The `rpy2` bridge, which requires a compatible R installation |
+| `docs` | MkDocs and the plugins needed to build the documentation |
+| `dev` | Testing and packaging tools |
+
+Update a PyPI installation with `python -m pip install --upgrade repseq`.
+
+## Conda with `repseq.yml`
+
+Install Conda or Miniconda, then run these commands from a terminal with Conda initialized. The repository-root `repseq.yml` pins Linux x86-64 builds, including Python and R, and installs RepSeq 0.1.3 through its pip section.
 
 ```bash
-pip install "repseq[clustering]"
-pip install "repseq[pgen]"
-pip install "repseq[tcrdist]"
-pip install "repseq[r]"
-```
-
-For development:
-
-```bash
-git clone https://github.com/mmjmike/repseq
+git clone https://github.com/mmjmike/repseq.git
 cd repseq
-pip install -e ".[dev,clustering]"
+conda env create --name repseq --file repseq.yml
+conda activate repseq
 ```
 
-## Library update
-
-To update an editable development checkout, use `git pull -p` inside its folder.
-
-<br>For instance, if `~/soft` directory is used:
-    <br>`mkdir ~/soft`
-    <br>`cd ~/soft`
-    <br>`git clone https://github.com/mmjmike/repseq`
-    <br>`cd ~/soft/repseq`
-    <br>`git pull -p`
-
-## Setting up the environment
-
-For conda-based installation, use the conda package once it is available from
-the selected channel:
+If you already have a checkout, start in its root and run the two Conda commands. When the environment file changes, update the existing environment from the repository root.
 
 ```bash
-conda install -c conda-forge repseq
+conda env update --name repseq --file repseq.yml
 ```
 
-For local development with all historical analysis dependencies, you can still
-set up the full Conda environment.
+To use the environment in Jupyter, register its kernel after activating it, then select **Python (repseq)** in the notebook.
 
-* The .yml environemnt file (`main_repseq.yml`) should be inside 'repseq' folder after the library installation or an update
-* Enter this folder. For instance, if `~/soft` directory is used: `cd ~/soft/repseq`
-* Make sure Conda is working: You should see (base) or another environment name on the left side of the command prompt. If it’s not active, run: `conda activate bash`
-* Create the environment and install dependencies from the .yml file: `conda env create -n main_repseq -f main_repseq.yml` (-n is used to specify the environment name)
-* Wait for all dependencies to finish installing. Shortly after that, the new environment will appear in the environment list in Jupyter Hub.
+```bash
+python -m ipykernel install --user --name repseq --display-name "Python (repseq)"
+```
 
-In Jupyter Hub, make sure to select the installed environment from the menu in the upper-right corner.
-For clustering and calculating statistics, it's recommended to run the Jupyter Hub server in a short session with 32 processors to fully utilize parallel computations during clustering.
+## Check the installation
+
+Run this in the environment where you installed RepSeq. It displays the installed version and location.
+
+```bash
+python -m pip show repseq
+```
+
+## Install from a checkout for development
+
+Clone the repository and install it in editable mode in your Python environment.
+
+```bash
+git clone https://github.com/mmjmike/repseq.git
+cd repseq
+python -m pip install -e ".[dev,clustering]"
+```
+
+Use `git pull` from the checkout to update the source. Rerun the editable install when dependencies change.
+
+## MiXCR workflows
+
+Install MiXCR 4 separately to process FASTQ files or build BCR lineage trees. Set `mixcr_path` to the MiXCR executable in your calls. [MiXCR usage guide](usage_mixcr.md)
