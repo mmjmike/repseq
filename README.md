@@ -1,14 +1,14 @@
-# RepSeq
+# Repseq
 
-RepSeq is a Python toolkit for analyzing bulk T-cell receptor (TCR) and B-cell receptor (BCR) sequencing data. It works with clonotype tables (clonosets) and sample metadata. For projects starting from FASTQ files, RepSeq can run MiXCR to generate clonosets.
+Repseq is a Python toolkit for analyzing bulk T-cell receptor (TCR) and B-cell receptor (BCR) sequencing data. It works with clonotype tables (clonosets) and sample metadata. For projects starting from FASTQ files, repseq can run MiXCR to generate clonosets.
 
-![RepSeq inputs and modules, from FASTQ files and clonotype tables to filtering, statistics, repertoire comparison, clustering, enrichment, BCR lineage analysis, and plotting](https://raw.githubusercontent.com/mmjmike/repseq/main/docs/images_docs/repseq_description.png)
+![repseq inputs and modules, from FASTQ files and clonotype tables to filtering, statistics, repertoire comparison, clustering, enrichment, BCR lineage analysis, and plotting](https://raw.githubusercontent.com/mmjmike/repseq/main/docs/images_docs/repseq_description.png)
 
 ## Installation
 
 ### PyPI
 
-With Python 3.9 or newer, install RepSeq in your Python environment.
+With Python 3.9 or newer, install repseq in your Python environment.
 
 ```bash
 python -m pip install repseq
@@ -22,7 +22,7 @@ python -m pip install "repseq[clustering,pgen]"
 
 ### Conda
 
-On Linux x86-64, create the environment from `repseq.yml` in the repository root. The file pins the dependencies and installs RepSeq 0.1.3 through pip.
+On Linux x86-64, create the environment from `repseq.yml` in the repository root. The file pins the dependencies and installs repseq 0.1.3 through pip.
 
 ```bash
 git clone https://github.com/mmjmike/repseq.git

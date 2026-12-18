@@ -3,7 +3,7 @@
 MiXCR is the leading software for generating clonoset tables from raw FastQ files. [MiXCR module](functions.md#mixcr) allows to run MiXCR 4 batch analyses locally on Linux or through the SLURM queue manager.
 
 !!! note "Setting up the environment"
-    Use the Python environment where you installed RepSeq and have the path to MiXCR 4 ready. See the [installation guide](installation.md).
+    Use the Python environment where you installed repseq and have the path to MiXCR 4 ready. See the [installation guide](installation.md).
 
 ## Working with metadata and creating a dataframe with samples 
 

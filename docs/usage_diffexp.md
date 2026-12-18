@@ -1,7 +1,7 @@
 # Usage: differential expression analysis 
 
 !!! note "Setting up the environment"
-    Use the Python environment where you installed RepSeq. See the [installation guide](installation.md).
+    Use the Python environment where you installed repseq. See the [installation guide](installation.md).
 
 ```py
 from repseq import io as repseqio

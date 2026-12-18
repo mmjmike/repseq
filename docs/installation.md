@@ -25,7 +25,7 @@ Update a PyPI installation with `python -m pip install --upgrade repseq`.
 
 ## Conda with `repseq.yml`
 
-Install Conda or Miniconda, then run these commands from a terminal with Conda initialized. The repository-root `repseq.yml` pins Linux x86-64 builds, including Python and R, and installs RepSeq 0.1.3 through its pip section.
+Install Conda or Miniconda, then run these commands from a terminal with Conda initialized. The repository-root `repseq.yml` pins Linux x86-64 builds, including Python and R, and installs repseq 0.1.3 through its pip section.
 
 ```bash
 git clone https://github.com/mmjmike/repseq.git
@@ -48,7 +48,7 @@ python -m ipykernel install --user --name repseq --display-name "Python (repseq)
 
 ## Check the installation
 
-Run this in the environment where you installed RepSeq. It displays the installed version and location.
+Run this in the environment where you installed repseq. It displays the installed version and location.
 
 ```bash
 python -m pip show repseq
