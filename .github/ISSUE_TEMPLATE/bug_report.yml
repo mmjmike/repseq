@@ -1,0 +1,28 @@
+name: Bug report
+description: Report an error or an incorrect result in Repseq.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please search [existing issues](https://github.com/mmjmike/repseq/issues) first. Use synthetic examples and remove private paths and identifiers from logs.
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: How to reproduce
+      description: Include the smallest script or command and input that reproduce the problem. For clonoset input, include the format, relevant columns, receptor chain, and whether counts are reads or UMIs, as applicable.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior
+      description: Describe what you expected and what happened. Include the traceback or a small example of incorrect output if available.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include the Repseq version or commit, Python version, and operating system. If relevant, include the MiXCR version and whether you ran locally or via Slurm.
+    validations:
+      required: true

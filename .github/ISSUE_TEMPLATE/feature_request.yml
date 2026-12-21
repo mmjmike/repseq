@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest a change to a Repseq workflow, supported format, or documentation.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please search [existing issues](https://github.com/mmjmike/repseq/issues) first. Use synthetic data in examples.
+  - type: textarea
+    id: use_case
+    attributes:
+      label: Use case
+      description: What are you trying to do, and where does the current workflow fall short?
+    validations:
+      required: true
+  - type: textarea
+    id: proposed_behavior
+    attributes:
+      label: Proposed behavior
+      description: Describe the expected inputs and outputs. If this is a change to an analysis method, include a reference or a small worked example if available.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or workarounds
+      description: Describe anything you have tried and how it fits your workflow.

@@ -41,6 +41,7 @@ nav:
       - Differential expression: usage_diffexp.md
   - Functions: functions.md
   - Code Reference: reference/
+  - Contributing: contributing.md
 
 
 
@@ -56,7 +57,8 @@ markdown_extensions:
   - pymdownx.highlight:
       anchor_linenums: true
   - pymdownx.inlinehilite
-  - pymdownx.snippets
+  - pymdownx.snippets:
+      check_paths: true
   - admonition
   - pymdownx.arithmatex:
       generic: true

@@ -53,3 +53,7 @@ See the [installation guide](https://mmjmike.github.io/repseq/installation/) for
 ![Illustrations of CDR3 properties and lengths, alpha and beta diversity, repertoire overlap, segment usage, differential enrichment, clonotype networks, BCR lineage trees, clonotype tracking, and somatic hypermutation](https://raw.githubusercontent.com/mmjmike/repseq/main/docs/images_docs/repseq_basic_plots.png)
 
 [Browse the usage guides and API reference](https://mmjmike.github.io/repseq/).
+
+## Contributing
+
+See the [contribution guide](https://github.com/mmjmike/repseq/blob/main/CONTRIBUTING.md) on GitHub or in the [Repseq documentation](https://mmjmike.github.io/repseq/contributing/).
