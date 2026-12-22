@@ -8,6 +8,7 @@ import csv
 import zlib
 from itertools import islice
 
+from ._airr_dataset import prepare_airr_dataset, scan_airr_dataset
 from .io import (
     _IMMUNOSEQ_V2_COLUMNS,
     _IMMUNOSEQ_V3_COLUMNS,
