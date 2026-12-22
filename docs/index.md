@@ -54,6 +54,11 @@ See the [installation guide](installation.md) for all extras, updating, and inst
 
 ## Usage guides
 
+### [Read and convert repertoire datasets](usage_datasets.md)
+
+- Discover MiXCR, VDJtools, AIRR, and Adaptive immunoSEQ datasets and read individual clonosets.
+- Track sample metadata and count units when converting to AIRR or VDJtools.
+
 ### [Process FASTQ files with MiXCR](usage_mixcr.md)
 
 - Prepare sample metadata and a MiXCR command template for your sequencing protocol.

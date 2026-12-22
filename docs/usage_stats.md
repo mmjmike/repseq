@@ -3,7 +3,7 @@
 
 ## Working with clonosets
 
-To read all clonosets (.tsv format, MiXCR3/4 typical output names, VDJtools or Bioadaptive formats) in a directory or several directories, use `find_all_mixcr_clonosets`. 
+Use `find_all_mixcr_clonosets` to locate clonoset tables with MiXCR 3 or 4 export filenames in one or more folders. See [Reading and converting repertoire datasets](usage_datasets.md) for VDJtools, AIRR, and Adaptive immunoSEQ.
 
 ```py
 from repseq import clonosets as cl

@@ -32,6 +32,7 @@ nav:
   - Installation: installation.md
   - Modules: modules.md
   - Usage:
+      - Reading and converting datasets: usage_datasets.md
       - MiXCR: usage_mixcr.md
       - Stats: usage_stats.md
       - Intersections: usage_intersections.md
