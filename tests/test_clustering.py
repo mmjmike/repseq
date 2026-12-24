@@ -1274,6 +1274,30 @@ def test_calc_pgen_adds_node_properties_and_skips_unfamiliar_v_genes(
     assert clusters.state_parameters["node_pgen_calculated"]["cpu"] == 1
 
 
+def test_calc_pgen_replaces_zeros_using_all_clusters(capsys):
+    clusters = _clusters_with_two_samples()
+    nodes = [node for cluster in clusters for node in cluster]
+    nodes[2].seq_aa = "CARS"
+
+    class PgenModel:
+        def compute_aa_CDR3_pgen(self, cdr3aa, v, j):
+            return {"CASS": 0.0, "CARS": 0.01, "CATS": 0.001}[cdr3aa]
+
+    clusters.calc_pgen(PgenModel(), cpu=1)
+
+    assert [node.additional_properties["pgen"] for node in nodes] == pytest.approx(
+        [0.0001, 0.0001, 0.01, 0.001]
+    )
+    assert (
+        [node.additional_properties["log10_pgen"] for node in nodes]
+        == pytest.approx([4.0, 4.0, 2.0, 3.0])
+    )
+    assert (
+        "For node_ids [0, 1], pgen was 0 and was set to 0.0001."
+        in capsys.readouterr().out
+    )
+
+
 def test_plot_cluster_infers_continuous_numeric_colors_and_greys_missing(monkeypatch):
     clusters = _clusters_with_two_samples()
     nodes = list(clusters[0])

@@ -1018,6 +1018,11 @@ class Clusters(list):
         ``None`` for both properties because these genes are unfamiliar to the
         standard OLGA human TRB model.
 
+        Zero probabilities are replaced with one tenth of the smallest positive
+        probability across all clusters. Their ``log10_pgen`` is set to one above
+        the largest finite value. Zeros and their infinite log values are retained
+        if no positive finite reference is available.
+
         Args:
             pgen_model (object): Initialized OLGA generation probability model
                 exposing ``compute_aa_CDR3_pgen``.
@@ -1043,11 +1048,37 @@ class Clusters(list):
             object_name="clusters",
             cpu=cpu,
         )
+        zero_pgen_nodes = []
+        min_positive_pgen = math.inf
+        max_finite_log10_pgen = -math.inf
         for cluster_index, cluster_values in results:
             cluster = self.clusters[cluster_index]
             for node, (pgen, log10_pgen) in zip(cluster, cluster_values):
                 node.additional_properties["pgen"] = pgen
                 node.additional_properties["log10_pgen"] = log10_pgen
+                if pgen == 0 and log10_pgen == math.inf:
+                    zero_pgen_nodes.append(node)
+                elif log10_pgen is not None and math.isfinite(log10_pgen):
+                    min_positive_pgen = min(min_positive_pgen, pgen)
+                    max_finite_log10_pgen = max(max_finite_log10_pgen, log10_pgen)
+
+        if zero_pgen_nodes:
+            node_ids = [node.id for node in zero_pgen_nodes]
+            if math.isfinite(max_finite_log10_pgen):
+                replacement_pgen = min_positive_pgen / 10
+                replacement_log10_pgen = max_finite_log10_pgen + 1
+                for node in zero_pgen_nodes:
+                    node.additional_properties["pgen"] = replacement_pgen
+                    node.additional_properties["log10_pgen"] = replacement_log10_pgen
+                print(
+                    f"For node_ids {node_ids}, pgen was 0 "
+                    f"and was set to {replacement_pgen}."
+                )
+            else:
+                print(
+                    f"For node_ids {node_ids}, pgen was 0. "
+                    "No positive finite pgen was available for replacement."
+                )
 
         self.state["node_pgen_calculated"] = True
         self.state_parameters["node_pgen_calculated"] = {
