@@ -104,6 +104,8 @@ Choose one input when multiple tables describe the same observations, since summ
 
 Use an empty or absent destination for a new export. Preparation reports progress while splitting source files and writing clonosets. A rerun with the same inventory and options returns the same DataFrame from the completed export when the source and output files are unchanged. Repseq checks file attributes against a record in the destination, so this check does not reread the rearrangement tables. Use a fresh destination if the input, settings, or completed files have changed. Set `verbose=False` to hide preparation progress.
 
+For an older export without a preparation record, Repseq compares the saved metadata with the current inventory and checks that all expected output files exist and are at least as recent as the source files. It saves a preparation record for subsequent reruns. Legacy VDJtools exports with available UMI counts require a fresh destination because their metadata does not identify the count unit used.
+
 `gzip=True` adds `.gz` to the sequence tables. The returned DataFrame contains one record per output file with its absolute path, metadata, and output row count.
 
 ## Adaptive immunoSEQ v2 and v3 exports

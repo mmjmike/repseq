@@ -2,6 +2,7 @@
 
 from collections import Counter, defaultdict
 from hashlib import sha256
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -551,7 +552,7 @@ def _output_metadata(groups, filenames, output_folder):
     return frame.reindex(columns=[*common, *extra, *frame.columns.difference([*common, *extra])])
 
 
-def _save_airr_metadata(path, inventory, metadata, filenames):
+def _airr_metadata_document(inventory, metadata, filenames):
     repertoires = {}
     for _, row in inventory.iterrows():
         original = row["airr_repertoire"] or {}
@@ -584,8 +585,14 @@ def _save_airr_metadata(path, inventory, metadata, filenames):
     infos = inventory["airr_info"].dropna().tolist()
     if infos and all(info == infos[0] for info in infos):
         document["Info"] = infos[0]
-    with path.open("w", encoding="utf-8") as handle:
-        json.dump(document, handle, indent=2, ensure_ascii=False, default=str)
+    return document
+
+
+def _vdjtools_export_metadata(metadata, filenames):
+    source_metadata = metadata.drop(columns="filename").rename(
+        columns={"original_filename": "filename"},
+    )
+    return _new_vdjtools_metadata(source_metadata, filenames)
 
 
 def _file_state(path, *, source=False):
@@ -607,11 +614,7 @@ def _read_preparation_record(folder, request, output_names, clonoset_count):
         if record["outputs"] != {name: _file_state(folder / name) for name in output_names}:
             return None
         rows = record["clonosets"]
-        if len(rows) == clonoset_count and all(
-            isinstance(count, int) and count >= 0 and
-            isinstance(fields, list) and all(field in _COUNTS for field in fields)
-            for count, fields in rows
-        ):
+        if _valid_output_counts(rows, clonoset_count):
             return rows
     except (OSError, KeyError, TypeError, ValueError):
         return None
@@ -624,6 +627,58 @@ def _set_output_counts(metadata, rows):
         metadata.at[index, "count_fields"] = tuple(fields)
 
 
+def _valid_output_counts(rows, expected_count):
+    return len(rows) == expected_count and all(
+        isinstance(count, int) and count >= 0 and
+        isinstance(fields, list) and all(field in _COUNTS for field in fields)
+        for count, fields in rows
+    )
+
+
+def _preparation_record(request, folder, output_names, completed):
+    return {
+        "request": request,
+        "outputs": {name: _file_state(folder / name) for name in output_names},
+        "clonosets": completed,
+    }
+
+
+def _read_legacy_preparation(folder, request, inventory, metadata, filenames, metadata_name):
+    """Match an export made before the preparation record was introduced."""
+    try:
+        text = (folder / metadata_name).read_text(encoding="utf-8")
+        if metadata_name == "metadata.json":
+            saved = json.loads(text)
+            completed = [(row["row_count"], row["count_fields"]) for row in saved["repseq_clonosets"]]
+        else:
+            saved = pd.read_csv(StringIO(text), sep="\t", dtype=str, keep_default_na=False)
+            completed = [
+                (int(count), [field for field in _COUNTS if repr(field) in fields])
+                for count, fields in zip(saved["row_count"], saved["count_fields"])
+            ]
+            # Legacy VDJtools metadata did not identify the selected count unit.
+            if any("umi_count" in fields for _, fields in completed):
+                return None
+        if not _valid_output_counts(completed, len(filenames)):
+            return None
+        _set_output_counts(metadata, completed)
+        if metadata_name == "metadata.json":
+            expected = _airr_metadata_document(inventory, metadata, filenames)
+            if saved != json.loads(json.dumps(expected, default=str)):
+                return None
+        elif text != _vdjtools_export_metadata(metadata, filenames).to_csv(sep="\t", index=False):
+            return None
+
+        record = _preparation_record(request, folder, [*filenames, metadata_name], completed)
+        earliest_output = min(state[3] for state in record["outputs"].values())
+        if any(_file_state(Path(name), source=True) != state or state[3] > earliest_output
+               for name, state in request["sources"].items()):
+            return None
+        return record
+    except (OSError, KeyError, TypeError, ValueError):
+        return None
+
+
 def prepare_airr_dataset(
     airr_dataset_df, output_folder, *, gzip=False, vdjtools=False, by_umi=True, verbose=True,
 ):
@@ -632,7 +687,8 @@ def prepare_airr_dataset(
     The destination must be empty or absent for a new export. If the inventory,
     settings, source files and completed outputs match a previous preparation,
     return the same output inventory without reading rearrangements or rewriting
-    files. Set `verbose=False` to hide progress messages. When different processing
+    files. Older exports can be reused when their metadata and output files
+    match. Set `verbose=False` to hide progress messages. When different processing
     results would share a filename, select one result in the inventory before exporting.
     VDJtools filenames also require unique sample and locus combinations.
 
@@ -655,7 +711,9 @@ def prepare_airr_dataset(
     output_folder = Path(output_folder).resolve()
     output_folder.mkdir(parents=True, exist_ok=True)
     nonempty = any(output_folder.iterdir())
-    if nonempty and not (output_folder / _PREPARATION_RECORD).is_file():
+    record_path = output_folder / _PREPARATION_RECORD
+    metadata_name = "metadata.txt" if vdjtools else "metadata.json"
+    if nonempty and not (record_path.exists() or (output_folder / metadata_name).is_file()):
         raise FileExistsError(f"AIRR output folder must be empty: {output_folder}")
 
     inventory = airr_dataset_df.reset_index(drop=True)
@@ -674,7 +732,6 @@ def prepare_airr_dataset(
         raise ValueError(f"AIRR output filenames would collide: {', '.join(conflicts)}")
 
     metadata = _output_metadata(groups, filenames, output_folder)
-    metadata_name = "metadata.txt" if vdjtools else "metadata.json"
     output_names = [*filenames, metadata_name]
     sources = {str(name): _file_state(Path(name), source=True) for name in inventory["filename"].unique()}
     inventory_json = inventory.to_json(
@@ -687,7 +744,23 @@ def prepare_airr_dataset(
         "options": [bool(gzip), bool(vdjtools), bool(by_umi)],
     }
     if nonempty:
-        completed = _read_preparation_record(output_folder, request, output_names, len(filenames))
+        if record_path.exists():
+            completed = _read_preparation_record(output_folder, request, output_names, len(filenames))
+        else:
+            legacy = _read_legacy_preparation(
+                output_folder, request, inventory, metadata, filenames, metadata_name,
+            )
+            completed = None if legacy is None else legacy["clonosets"]
+            if legacy is not None:
+                with TemporaryDirectory(dir=output_folder) as directory:
+                    staged_record = Path(directory) / _PREPARATION_RECORD
+                    staged_record.write_text(json.dumps(legacy), encoding="utf-8")
+                    try:
+                        os.link(staged_record, record_path)
+                    except FileExistsError:
+                        completed = _read_preparation_record(
+                            output_folder, request, output_names, len(filenames),
+                        )
         if completed is None:
             raise FileExistsError(
                 f"AIRR output folder must be empty for a new export. "
@@ -722,21 +795,17 @@ def prepare_airr_dataset(
                 print_progress_bar(len(completed), len(filenames), "Write clonosets", "files")
         _set_output_counts(metadata, completed)
         if vdjtools:
-            source_metadata = metadata.drop(columns="filename").rename(
-                columns={"original_filename": "filename"},
-            )
-            _new_vdjtools_metadata(source_metadata, filenames).to_csv(
+            _vdjtools_export_metadata(metadata, filenames).to_csv(
                 staging / metadata_name, sep="\t", index=False,
             )
         else:
-            _save_airr_metadata(staging / metadata_name, inventory, metadata, filenames)
+            document = _airr_metadata_document(inventory, metadata, filenames)
+            (staging / metadata_name).write_text(
+                json.dumps(document, indent=2, ensure_ascii=False, default=str), encoding="utf-8",
+            )
         if any(_file_state(Path(name), source=True) != state for name, state in sources.items()):
             raise ValueError("An AIRR source file changed during preparation. Scan the dataset again.")
-        record = {
-            "request": request,
-            "outputs": {name: _file_state(staging / name) for name in output_names},
-            "clonosets": completed,
-        }
+        record = _preparation_record(request, staging, output_names, completed)
         (staging / _PREPARATION_RECORD).write_text(json.dumps(record), encoding="utf-8")
         published = []
         try:

@@ -188,6 +188,16 @@ def test_prepare_airr_reuses_completed_outputs(tmp_path, capsys, monkeypatch, vd
         name: state.st_mtime_ns for name, state in states.items()
     }
 
+    record_path = output / _airr_dataset._PREPARATION_RECORD
+    record_path.unlink()
+    legacy = cl.prepare_airr_dataset(inventory.copy(), output, vdjtools=vdjtools, gzip=True)
+    pd.testing.assert_frame_equal(first, legacy)
+    assert "was already run" in capsys.readouterr().out
+    assert record_path.is_file()
+    assert {path.name: path.stat().st_mtime_ns for path in output.iterdir() if path != record_path} == {
+        name: state.st_mtime_ns for name, state in states.items() if name != record_path.name
+    }
+
     with pytest.raises(FileExistsError, match="previous preparation does not match"):
         cl.prepare_airr_dataset(inventory, output, vdjtools=vdjtools, gzip=False)
     with pytest.raises(FileExistsError, match="previous preparation does not match"):
@@ -197,6 +207,10 @@ def test_prepare_airr_reuses_completed_outputs(tmp_path, capsys, monkeypatch, vd
     table.write_text(original.replace("\t2\n", "\t7\n"), encoding="utf-8")
     with pytest.raises(FileExistsError, match="previous preparation does not match"):
         cl.prepare_airr_dataset(inventory, output, vdjtools=vdjtools, gzip=True)
+    record_path.unlink()
+    with pytest.raises(FileExistsError, match="previous preparation does not match"):
+        cl.prepare_airr_dataset(inventory, output, vdjtools=vdjtools, gzip=True)
+    assert not record_path.exists()
 
 
 def test_prepare_airr_rejects_missing_cached_output(tmp_path):
