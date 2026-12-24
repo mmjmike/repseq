@@ -78,6 +78,8 @@ inventory[[
 
 The scanner walks the directory recursively and checks tabular candidates for `sequence_id`, `v_call`, and `j_call`. It reads selected columns in chunks across the whole file to find the observed identifier and locus combinations. One file can appear in several inventory rows. Each row stores the selection criteria used later to extract its subset.
 
+Candidate tables are scanned in parallel, with a progress bar by file. Set `cpu=1` for a sequential scan or pass a worker count. Use `verbose=False` to hide progress and study descriptions.
+
 The scanner also reads JSON or YAML documents with a top-level `Repertoire` array and prints study descriptions when present. It links by `repertoire_id` when supplied and uses sample and data processing identifiers to identify the corresponding metadata records. Metadata file references and names can help resolve missing identifiers. The inventory carries the original nested metadata and flattened fields such as `study_title`, `subject_sex`, and `sample_tissue_label` when available.
 
 The TSV `locus` takes precedence for the chain. With a blank locus, the scanner looks at gene calls and then a unique PCR target locus. Unresolved chains are recorded as `unknown`. The scanner uses a declared `rearrangement_type`, filename labels, or populated UMI counts to distinguish `reads`, `umis`, and `clonotypes`. It defaults to `reads` when the available fields provide no stronger clue. Review `chain_source`, `rearrangement_type_source`, `count_fields`, and `warnings` before preparing the dataset. The presence of `consensus_count` alone establishes read support for an assembly or consensus, with no UMI count implied.
@@ -100,7 +102,9 @@ Choose one input when multiple tables describe the same observations, since summ
 - **AIRR output** uses `<sample_id>.<chain>.<repertoire_id>.airr.tsv` and writes `metadata.json` with the repertoire and file metadata. The scanner can read the folder again.
 - **VDJtools output** uses `vdjtools.<sample_id>.<chain>.tsv` and writes `metadata.txt`. The clonoset has `count`, `freq`, `cdr3aa`, `cdr3nt`, `v`, `d`, and `j`. It uses UMI counts when every output row has one and `by_umi=True` (the default). Otherwise it uses `duplicate_count`, falling back to `consensus_count` and then one observation. It calculates frequencies from the chosen counts within each file.
 
-The destination must be empty or absent. `gzip=True` adds `.gz` to the sequence tables. The returned DataFrame contains one record per output file with its absolute path, metadata, and output row count.
+Use an empty or absent destination for a new export. Preparation reports progress while splitting source files and writing clonosets. A rerun with the same inventory and options returns the same DataFrame from the completed export when the source and output files are unchanged. Repseq checks file attributes against a record in the destination, so this check does not reread the rearrangement tables. Use a fresh destination if the input, settings, or completed files have changed. Set `verbose=False` to hide preparation progress.
+
+`gzip=True` adds `.gz` to the sequence tables. The returned DataFrame contains one record per output file with its absolute path, metadata, and output row count.
 
 ## Adaptive immunoSEQ v2 and v3 exports
 

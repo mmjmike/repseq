@@ -116,6 +116,29 @@ def test_calc_clonoset_stats_calculates_reads_per_umi_per_sample(tmp_path):
     assert result.columns[-1] == "reads_per_umi"
 
 
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("umi_count", [0, None])
+def test_calc_clonoset_stats_treats_zero_or_empty_airr_umis_as_missing(tmp_path, umi_count):
+    filename = tmp_path / "sample.airr.tsv"
+    _write_clonoset(filename, [
+        {
+            "sequence_id": "1", "junction_aa": "CASSLG", "v_call": "TRBV1", "j_call": "TRBJ1",
+            "duplicate_count": 1, "umi_count": umi_count,
+        },
+        {
+            "sequence_id": "2", "junction_aa": "CAS*LG", "v_call": "TRBV2", "j_call": "TRBJ2",
+            "duplicate_count": 3, "umi_count": umi_count,
+        },
+    ])
+    clonosets = pd.DataFrame([{"sample_id": "sample", "filename": str(filename)}])
+
+    row = stats.calc_clonoset_stats(clonosets, verbose=False, cpu=1).iloc[0]
+
+    assert row[["umi", "umi_func", "umi_nonfunc", "umi_nonfunc_freq", "reads_per_umi"]].isna().all()
+    assert row["reads"] == 4
+    assert row["clones_func_singletons"] == 1
+
+
 def test_generic_calculation_passes_cpu_to_parallel_runner(monkeypatch, tmp_path):
     filename = tmp_path / "sample.tsv"
     _write_clonoset(

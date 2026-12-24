@@ -1,10 +1,12 @@
 """Discovery and preparation of AIRR Rearrangement datasets."""
 
 from collections import Counter, defaultdict
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import re
+from stat import S_ISREG
 from tempfile import TemporaryDirectory
 from urllib.parse import quote
 import warnings
@@ -13,6 +15,7 @@ import zlib
 import pandas as pd
 import yaml
 
+from .common_functions import print_progress_bar, run_parallel_calculation
 from .io import _infer_locus, _new_vdjtools_metadata, _open_clonoset_text
 
 
@@ -41,6 +44,8 @@ _INVENTORY_COLUMNS = [
 ]
 _READ_OPTIONS = dict(sep="\t", dtype=str, keep_default_na=False, na_values=[""])
 _CHUNK_SIZE = 100_000
+_PREPARATION_RECORD = ".repseq_airr_preparation.json"
+_PREPARATION_VERSION = 1
 
 
 def _objects(value):
@@ -53,7 +58,7 @@ def _identifier(value):
     return "" if isinstance(value, (dict, list)) or pd.isna(value) else str(value).strip()
 
 
-def _load_metadata(paths):
+def _load_metadata(paths, verbose):
     repertoires = defaultdict(list)
     exported = {}
     printed = set()
@@ -81,7 +86,7 @@ def _load_metadata(paths):
                         "study_title", "study_description", "study_design_description",
                     ) if study.get(field)
                 )
-                if description and description not in printed:
+                if verbose and description and description not in printed:
                     printed.add(description)
                     print("\n".join(description))
     return repertoires, exported
@@ -232,6 +237,13 @@ def _inspect_file(path):
     return stats
 
 
+def _inspect_candidate(path):
+    try:
+        return _inspect_file(path), None
+    except (OSError, EOFError, UnicodeError, ValueError, zlib.error) as error:
+        return {}, str(error)
+
+
 def _inventory_record(path, key, stats, metadata):
     sample_id, repertoire_id, sample_processing_id, data_processing_id, locus, gene_locus, kind = key
     repertoire_id, repertoire_source, entry, issue = _select_metadata(metadata, path, key[:len(_IDS)])
@@ -327,7 +339,7 @@ def _inventory_record(path, key, stats, metadata):
     return record
 
 
-def scan_airr_dataset(folder):
+def scan_airr_dataset(folder, *, verbose=True, cpu=None):
     """Recursively inventory AIRR Rearrangement tables and print linked study descriptions.
 
     Returns a DataFrame with one row per sample, repertoire, locus, processing
@@ -335,28 +347,39 @@ def scan_airr_dataset(folder):
     the original metadata objects, identifier provenance, warnings and the exact
     row filters used by :func:`prepare_airr_dataset`. Type inference from filenames
     or count fields is heuristic. Inspect `rearrangement_type_source` and
-    `warnings` before preparing datasets with ambiguous input.
+    `warnings` before preparing datasets with ambiguous input. Set `verbose=False`
+    to hide progress and study descriptions. Set `cpu=1` for a sequential
+    scan. By default, the worker count is limited by the number of candidates
+    and available CPU cores.
     """
     folder = Path(folder).resolve()
     if not folder.is_dir():
         raise NotADirectoryError(folder)
     paths = sorted(path for path in folder.rglob("*") if path.is_file())
-    metadata, exported = _load_metadata(
-        path for path in paths if path.name.lower().endswith(
+    metadata_paths = [
+        path for path in paths if path.name != _PREPARATION_RECORD and path.name.lower().endswith(
             (".json", ".yaml", ".yml", ".json.gz", ".yaml.gz", ".yml.gz"),
         )
+    ]
+    tables = [
+        path for path in paths if path.name.lower().endswith(
+            (".tsv", ".txt", ".tsv.gz", ".txt.gz", ".tsv.bz2", ".txt.bz2", ".tsv.xz", ".txt.xz"),
+        )
+    ]
+    if verbose:
+        print(f"Scanning {folder}")
+        print(f"Found {len(metadata_paths)} metadata candidates and {len(tables)} table candidates.")
+    metadata, exported = _load_metadata(metadata_paths, verbose)
+    workers = min(len(tables) or 1, os.cpu_count() or 1) if cpu is None else cpu
+    inspections = run_parallel_calculation(
+        _inspect_candidate, tables, "Scan AIRR tables", object_name="files",
+        verbose=verbose, cpu=workers,
     )
     records = []
-    for path in paths:
-        if not path.name.lower().endswith((".tsv", ".txt", ".tsv.gz", ".txt.gz",
-                                           ".tsv.bz2", ".txt.bz2", ".tsv.xz", ".txt.xz")):
-            continue
-        groups = {}
-        try:
-            stats = _inspect_file(path)
-        except (OSError, EOFError, UnicodeError, ValueError, zlib.error) as error:
+    for path, (stats, error) in zip(tables, inspections):
+        if error is not None:
             warnings.warn(f"Could not inspect AIRR table candidate {path}: {error}", stacklevel=2)
-            continue
+        groups = {}
         for key, counts in stats.items():
             record = _inventory_record(path, key, counts, metadata)
             group_key = tuple(record[column] for column in (*_IDS, "chain", "rearrangement_type"))
@@ -374,13 +397,19 @@ def scan_airr_dataset(folder):
                     record.setdefault(column, value)
                 groups[group_key] = record
         records.extend(groups.values())
+    if verbose:
+        populated = sum(bool(stats) for stats, _ in inspections)
+        print(f"Found {len(records)} AIRR inventory entries in {populated} files with rearrangements.")
     frame = pd.DataFrame(records)
     return frame.reindex(columns=[*_INVENTORY_COLUMNS, *frame.columns.difference(_INVENTORY_COLUMNS)])
 
 
-def _split_sources(inventory, staging):
+def _split_sources(inventory, staging, verbose):
     """Read each source once and spool the selected rows to disk."""
-    for filename, rows in inventory.groupby("filename", sort=False):
+    sources = inventory.groupby("filename", sort=False)
+    if verbose:
+        print_progress_bar(0, sources.ngroups, "Split AIRR sources", "files")
+    for done, (filename, rows) in enumerate(sources, 1):
         selection = {}
         for index, row in rows.iterrows():
             for key in row["row_filters"]:
@@ -402,6 +431,8 @@ def _split_sources(inventory, staging):
         for index, expected in rows["row_count"].items():
             if written[index] != expected:
                 raise ValueError(f"AIRR row counts changed in {filename}. Scan the dataset again.")
+        if verbose:
+            print_progress_bar(done, sources.ngroups, "Split AIRR sources", "files")
 
 
 def _with_counts(table, kind):
@@ -557,11 +588,52 @@ def _save_airr_metadata(path, inventory, metadata, filenames):
         json.dump(document, handle, indent=2, ensure_ascii=False, default=str)
 
 
-def prepare_airr_dataset(airr_dataset_df, output_folder, *, gzip=False, vdjtools=False, by_umi=True):
+def _file_state(path, *, source=False):
+    info = path.stat()
+    if not S_ISREG(info.st_mode):
+        raise ValueError(f"Expected a regular file: {path}")
+    # Publishing with a hard link changes ctime, so only check it for inputs.
+    state = [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns]
+    if source:
+        state.append(info.st_ctime_ns)
+    return state
+
+
+def _read_preparation_record(folder, request, output_names, clonoset_count):
+    try:
+        record = json.loads((folder / _PREPARATION_RECORD).read_text(encoding="utf-8"))
+        if record["request"] != request:
+            return None
+        if record["outputs"] != {name: _file_state(folder / name) for name in output_names}:
+            return None
+        rows = record["clonosets"]
+        if len(rows) == clonoset_count and all(
+            isinstance(count, int) and count >= 0 and
+            isinstance(fields, list) and all(field in _COUNTS for field in fields)
+            for count, fields in rows
+        ):
+            return rows
+    except (OSError, KeyError, TypeError, ValueError):
+        return None
+    return None
+
+
+def _set_output_counts(metadata, rows):
+    for index, (count, fields) in enumerate(rows):
+        metadata.loc[index, "row_count"] = count
+        metadata.at[index, "count_fields"] = tuple(fields)
+
+
+def prepare_airr_dataset(
+    airr_dataset_df, output_folder, *, gzip=False, vdjtools=False, by_umi=True, verbose=True,
+):
     """Write one clonotype table per sample, locus and repertoire from a scan.
 
-    The destination must be empty or absent. When different processing results
-    would share a filename, select one result in the inventory before exporting.
+    The destination must be empty or absent for a new export. If the inventory,
+    settings, source files and completed outputs match a previous preparation,
+    return the same output inventory without reading rearrangements or rewriting
+    files. Set `verbose=False` to hide progress messages. When different processing
+    results would share a filename, select one result in the inventory before exporting.
     VDJtools filenames also require unique sample and locus combinations.
 
     Reads and UMIs are collapsed by junction nucleotide sequence and exact V/D/J
@@ -582,7 +654,8 @@ def prepare_airr_dataset(airr_dataset_df, output_folder, *, gzip=False, vdjtools
         raise ValueError(f"Expected an AIRR scan inventory. Missing columns: {', '.join(sorted(missing))}")
     output_folder = Path(output_folder).resolve()
     output_folder.mkdir(parents=True, exist_ok=True)
-    if any(output_folder.iterdir()):
+    nonempty = any(output_folder.iterdir())
+    if nonempty and not (output_folder / _PREPARATION_RECORD).is_file():
         raise FileExistsError(f"AIRR output folder must be empty: {output_folder}")
 
     inventory = airr_dataset_df.reset_index(drop=True)
@@ -602,10 +675,39 @@ def prepare_airr_dataset(airr_dataset_df, output_folder, *, gzip=False, vdjtools
 
     metadata = _output_metadata(groups, filenames, output_folder)
     metadata_name = "metadata.txt" if vdjtools else "metadata.json"
+    output_names = [*filenames, metadata_name]
+    sources = {str(name): _file_state(Path(name), source=True) for name in inventory["filename"].unique()}
+    inventory_json = inventory.to_json(
+        orient="split", date_format="iso", date_unit="ns", double_precision=15, default_handler=str,
+    )
+    request = {
+        "version": _PREPARATION_VERSION,
+        "inventory": sha256(inventory_json.encode("utf-8")).hexdigest(),
+        "sources": sources,
+        "options": [bool(gzip), bool(vdjtools), bool(by_umi)],
+    }
+    if nonempty:
+        completed = _read_preparation_record(output_folder, request, output_names, len(filenames))
+        if completed is None:
+            raise FileExistsError(
+                f"AIRR output folder must be empty for a new export. "
+                f"The previous preparation does not match the current input or outputs: {output_folder}"
+            )
+        _set_output_counts(metadata, completed)
+        if verbose:
+            print(f"AIRR preparation was already run. Using {len(filenames)} existing clonosets in {output_folder}.")
+        return metadata
+
+    if verbose:
+        format_name = "VDJtools" if vdjtools else "AIRR"
+        print(f"Preparing {len(filenames)} {format_name} clonosets from {len(sources)} files in {output_folder}.")
     with TemporaryDirectory(dir=output_folder) as directory:
         staging = Path(directory)
-        _split_sources(inventory, staging)
-        for index, (rows, name) in enumerate(zip(groups, filenames)):
+        _split_sources(inventory, staging, verbose)
+        completed = []
+        if verbose:
+            print_progress_bar(0, len(filenames), "Write clonosets", "files")
+        for rows, name in zip(groups, filenames):
             tables = [
                 _with_counts(pd.read_csv(staging / f"{source}.part", **_READ_OPTIONS), kind)
                 for source, kind in rows["rearrangement_type"].items()
@@ -613,10 +715,12 @@ def prepare_airr_dataset(airr_dataset_df, output_folder, *, gzip=False, vdjtools
             table = pd.concat(tables, ignore_index=True)
             if rows.iloc[0]["rearrangement_type"] != "clonotypes":
                 table = _collapse(table)
-            metadata.loc[index, "row_count"] = len(table)
-            metadata.at[index, "count_fields"] = tuple(c for c in _COUNTS if table[c].notna().any())
+            completed.append((len(table), [column for column in _COUNTS if table[column].notna().any()]))
             table = _vdjtools_table(table, by_umi) if vdjtools else _airr_table(table, rows.iloc[0])
             table.to_csv(staging / name, sep="\t", index=False)
+            if verbose:
+                print_progress_bar(len(completed), len(filenames), "Write clonosets", "files")
+        _set_output_counts(metadata, completed)
         if vdjtools:
             source_metadata = metadata.drop(columns="filename").rename(
                 columns={"original_filename": "filename"},
@@ -626,9 +730,17 @@ def prepare_airr_dataset(airr_dataset_df, output_folder, *, gzip=False, vdjtools
             )
         else:
             _save_airr_metadata(staging / metadata_name, inventory, metadata, filenames)
+        if any(_file_state(Path(name), source=True) != state for name, state in sources.items()):
+            raise ValueError("An AIRR source file changed during preparation. Scan the dataset again.")
+        record = {
+            "request": request,
+            "outputs": {name: _file_state(staging / name) for name in output_names},
+            "clonosets": completed,
+        }
+        (staging / _PREPARATION_RECORD).write_text(json.dumps(record), encoding="utf-8")
         published = []
         try:
-            for name in [*filenames, metadata_name]:
+            for name in [*output_names, _PREPARATION_RECORD]:
                 destination = output_folder / name
                 os.link(staging / name, destination)
                 published.append(destination)
@@ -636,4 +748,6 @@ def prepare_airr_dataset(airr_dataset_df, output_folder, *, gzip=False, vdjtools
             for destination in published:
                 destination.unlink()
             raise
+    if verbose:
+        print(f"Saved {len(filenames)} clonosets and {metadata_name} in {output_folder}.")
     return metadata

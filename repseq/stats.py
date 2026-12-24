@@ -21,8 +21,9 @@ AA_PROPS_PATH = Path(__file__).resolve().parent / "resourses" / "aa_property_tab
 def calc_clonoset_stats(clonosets_df, cl_filter=None, verbose=True, cpu=None):
     """
     Calculates statistics for clonosets regarding clonotype, read and UMI counts.
-    Also gives counts for functional clonotypes and non-singletons: clonotypes, 
-    having only one count (UMI count if present, read count in other cases).
+    Also gives counts for functional clonotypes and singletons. Singletons have
+    one UMI when the clonoset has a positive UMI total, or one read otherwise.
+    Empty and zero-only UMI columns yield missing UMI statistics.
     Clonosets are given to the function in a form of pd.DataFrame
 
     Args:
@@ -572,7 +573,9 @@ def calculate_clonoset_stats_cl(clonoset):
     read_num = clonoset[count_column].sum()
     umi_count = None
     if colnames["umi"]:
-        umi_count = clonoset[umi_column].sum()
+        total_umis = clonoset[umi_column].sum()
+        if total_umis > 0:
+            umi_count = total_umis
 
     # stats for functional clones
     clonoset = filter_by_functionality(clonoset, colnames=colnames)
@@ -581,11 +584,11 @@ def calculate_clonoset_stats_cl(clonoset):
     func_umi_count = None
     umi_nonfunc = None
     umi_nonfunc_freq = None
-    if colnames["umi"]:
+    if umi_count is not None:
         func_umi_count = clonoset[umi_column].sum()
         func_singletons = len(clonoset.loc[clonoset[umi_column] == 1])
         umi_nonfunc = umi_count-func_umi_count
-        umi_nonfunc_freq = (umi_count-func_umi_count)/umi_count
+        umi_nonfunc_freq = umi_nonfunc / umi_count
         
     else:
         func_singletons = len(clonoset.loc[clonoset[count_column] == 1])
@@ -595,11 +598,11 @@ def calculate_clonoset_stats_cl(clonoset):
               "clones_func_singletons": func_singletons,
               "clones_func_non_singletons": func_clones_num-func_singletons,
               "clones_nonfunc": clones_num-func_clones_num,
-              "clones_nonfunc_freq": (clones_num-func_clones_num)/clones_num,
+              "clones_nonfunc_freq": (clones_num-func_clones_num)/clones_num if clones_num else None,
               "reads": read_num,
               "reads_func": func_read_num,
               "reads_nonfunc": read_num-func_read_num,
-              "reads_nonfunc_freq": (read_num-func_read_num)/read_num,
+              "reads_nonfunc_freq": (read_num-func_read_num)/read_num if read_num else None,
               "umi": umi_count,
               "umi_func": func_umi_count,
               "umi_nonfunc": umi_nonfunc,

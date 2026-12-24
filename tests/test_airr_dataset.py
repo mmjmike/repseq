@@ -51,7 +51,7 @@ def test_prepare_airr_round_trip_splits_samples_loci_and_sums_counts(tmp_path, c
     (input_folder / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
     (input_folder / "clones.tsv").write_text("clone_id\tjunction\n1\tTGTGCA\n", encoding="utf-8")
 
-    inventory = cl.scan_airr_dataset(input_folder)
+    inventory = cl.scan_airr_dataset(input_folder, cpu=1)
     assert capsys.readouterr().out.count("Example experiment") == 1
     assert len(inventory) == 4
     reads_s01 = inventory.query("sample_id == 'S01' and rearrangement_type == 'reads'").iloc[0]
@@ -142,3 +142,71 @@ def test_scan_airr_links_processing_file_and_preserves_consensus_counts(tmp_path
     assert result.loc[0, "consensus_count"] == 12
     assert pd.isna(result.loc[0, "umi_count"])
     assert pd.isna(result.loc[0, "duplicate_count"])
+
+
+def test_scan_airr_parallel_matches_sequential_inventory(tmp_path, capsys):
+    for repertoire, locus in [("R2", "TRB"), ("R1", "TRA")]:
+        pd.DataFrame([_row("1", repertoire, locus)]).to_csv(
+            tmp_path / f"{repertoire}.tsv", sep="\t", index=False,
+        )
+    (tmp_path / "unrelated.tsv").write_text("column\tvalue\na\tb\n", encoding="utf-8")
+    (tmp_path / "notes.md").touch()
+
+    parallel = cl.scan_airr_dataset(tmp_path, cpu=2)
+    sequential = cl.scan_airr_dataset(tmp_path, cpu=1, verbose=False)
+
+    pd.testing.assert_frame_equal(parallel, sequential)
+    assert parallel["repertoire_id"].tolist() == ["R1", "R2"]
+    assert "3/3 files processed" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("vdjtools", [False, True])
+def test_prepare_airr_reuses_completed_outputs(tmp_path, capsys, monkeypatch, vdjtools):
+    source = tmp_path / "inputs"
+    source.mkdir()
+    table = source / "reads.tsv"
+    pd.DataFrame([
+        _row("1", "R1", "TRA", duplicate_count=2),
+        _row("2", "R1", "TRA", duplicate_count=3),
+    ]).to_csv(table, sep="\t", index=False)
+    inventory = cl.scan_airr_dataset(source, verbose=False)
+    inventory["cohort"] = "example"
+    output = tmp_path / "prepared"
+    first = cl.prepare_airr_dataset(inventory, output, vdjtools=vdjtools, gzip=True)
+    messages = capsys.readouterr().out
+    assert "Split AIRR sources" in messages and "Write clonosets" in messages
+    states = {path.name: path.stat() for path in output.iterdir()}
+
+    def fail_if_recomputed(*args, **kwargs):
+        pytest.fail("Preparation reopened its source tables")
+
+    monkeypatch.setattr(_airr_dataset, "_split_sources", fail_if_recomputed)
+    cached = cl.prepare_airr_dataset(inventory.copy(), output, vdjtools=vdjtools, gzip=True)
+    pd.testing.assert_frame_equal(first, cached)
+    assert "was already run" in capsys.readouterr().out
+    assert {path.name: path.stat().st_mtime_ns for path in output.iterdir()} == {
+        name: state.st_mtime_ns for name, state in states.items()
+    }
+
+    with pytest.raises(FileExistsError, match="previous preparation does not match"):
+        cl.prepare_airr_dataset(inventory, output, vdjtools=vdjtools, gzip=False)
+    with pytest.raises(FileExistsError, match="previous preparation does not match"):
+        cl.prepare_airr_dataset(inventory.assign(cohort="other"), output, vdjtools=vdjtools, gzip=True)
+
+    original = table.read_text(encoding="utf-8")
+    table.write_text(original.replace("\t2\n", "\t7\n"), encoding="utf-8")
+    with pytest.raises(FileExistsError, match="previous preparation does not match"):
+        cl.prepare_airr_dataset(inventory, output, vdjtools=vdjtools, gzip=True)
+
+
+def test_prepare_airr_rejects_missing_cached_output(tmp_path):
+    source = tmp_path / "inputs"
+    source.mkdir()
+    pd.DataFrame([_row("1", "R1", "TRA")]).to_csv(source / "reads.tsv", sep="\t", index=False)
+    inventory = cl.scan_airr_dataset(source, verbose=False)
+    output = tmp_path / "prepared"
+    first = cl.prepare_airr_dataset(inventory, output, verbose=False)
+    Path(first.loc[0, "filename"]).unlink()
+
+    with pytest.raises(FileExistsError, match="previous preparation does not match"):
+        cl.prepare_airr_dataset(inventory, output, verbose=False)
